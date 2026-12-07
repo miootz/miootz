@@ -15,6 +15,7 @@ import {
 import {
   fetchMeetupDetail,
   grantWeatherHero,
+  undoWeatherHero,
   type MeetupDetail,
 } from "../../api/meetupsApi";
 import {
@@ -552,7 +553,7 @@ export function AdminMeetupDetailPage() {
 
       {tab === "attendance" && (
         <div className="space-y-4">
-          {/* Weather Hero — one button grants every confirmed attendee */}
+          {/* Weather Hero — grant to all confirmed attendees, or undo to re-grant */}
           <div className="border border-line bg-panel p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <CloudRain className="h-5 w-5 text-ink-dim flex-shrink-0" aria-hidden />
@@ -560,7 +561,7 @@ export function AdminMeetupDetailPage() {
                 <p className="text-sm font-semibold text-ink">Weather Hero</p>
                 <p className="text-xs text-ink-dim">
                   {detail.weather_hero_granted
-                    ? "Granted to all confirmed attendees. Waitlisted holders can burn one to jump the queue."
+                    ? "Granted to confirmed attendees. Waitlisted holders can burn one to jump the queue. Undo resets the grant so new attendees can receive it too."
                     : "Guarantees a spot: a waitlisted holder can redeem it to bump the last joiner out."}
                 </p>
               </div>
@@ -570,17 +571,29 @@ export function AdminMeetupDetailPage() {
               onClick={async () => {
                 setSavingMeta(true);
                 try {
-                  const res = await grantWeatherHero(id);
-                  showToast(
-                    res.granted > 0
-                      ? `Weather Hero granted to ${res.granted} attendees`
-                      : "All confirmed attendees already have it",
-                    "success",
-                  );
+                  if (detail.weather_hero_granted) {
+                    const res = await undoWeatherHero(id);
+                    showToast(
+                      `Weather Hero undone for ${res.revoked} attendees — grant again to reach everyone`,
+                      "success",
+                    );
+                  } else {
+                    const res = await grantWeatherHero(id);
+                    showToast(
+                      res.granted > 0
+                        ? `Weather Hero granted to ${res.granted} attendees`
+                        : "All confirmed attendees already have it",
+                      "success",
+                    );
+                  }
                   await load();
                 } catch (e) {
                   showToast(
-                    e instanceof Error ? e.message : "Grant failed",
+                    e instanceof Error
+                      ? e.message
+                      : detail.weather_hero_granted
+                        ? "Undo failed"
+                        : "Grant failed",
                     "error",
                   );
                 } finally {
@@ -595,7 +608,7 @@ export function AdminMeetupDetailPage() {
               ) : (
                 <CloudRain className="h-3.5 w-3.5" />
               )}
-              {detail.weather_hero_granted ? "Grant to new" : "Grant to all"}
+              {detail.weather_hero_granted ? "Undo" : "Grant to all"}
             </button>
           </div>
           <MeetupAttendancePanel

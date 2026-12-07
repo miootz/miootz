@@ -332,6 +332,17 @@ export async function grantWeatherHero(
   return r.json();
 }
 
+/** Admin: undo this meetup's Weather Hero grants (re-grant to all later). */
+export async function undoWeatherHero(
+  id: number,
+): Promise<{ revoked: number }> {
+  const r = await apiFetch(`/meetups/${id}/awards/weather-hero`, {
+    method: "DELETE",
+  });
+  if (!r.ok) throw new Error(await parseApiError(r));
+  return r.json();
+}
+
 /** Burn an unused Weather Hero award to upgrade from the waitlist. */
 export async function redeemWeatherHero(
   id: number,
