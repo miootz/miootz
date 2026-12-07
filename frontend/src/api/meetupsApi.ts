@@ -124,6 +124,8 @@ export interface MeetupDetail extends MeetupListItem {
   my_weather_hero_unused?: number;
   /** True once an admin has granted Weather Hero for this meetup. */
   weather_hero_granted?: boolean;
+  /** True while the grant can still be undone (before the next meetup starts). */
+  weather_hero_undoable?: boolean;
 }
 
 export interface MeetupHistorySummary {

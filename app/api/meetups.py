@@ -539,6 +539,10 @@ async def get_meetup(
         .scalar_one()
         > 0
     )
+    # Undo stays available only until the next meetup starts.
+    weather_hero_undoable = weather_hero_granted and not await _next_meetup_started(
+        db, meetup
+    )
 
     # Current active/pending match
     current_match = None
@@ -631,6 +635,7 @@ async def get_meetup(
         "my_waitlist_position": my_waitlist_position,
         "my_weather_hero_unused": my_weather_hero_unused,
         "weather_hero_granted": weather_hero_granted,
+        "weather_hero_undoable": weather_hero_undoable,
         "current_match": current_match,
     }
 
@@ -1377,6 +1382,21 @@ def _meetup_started(meetup: Meetup) -> bool:
     return utcnow() >= start
 
 
+async def _next_meetup_started(db: AsyncSession, meetup: Meetup) -> bool:
+    """True once a later (non-skipped) meetup has started."""
+    return (
+        await db.execute(
+            select(Meetup.id)
+            .where(
+                Meetup.start_time > meetup.start_time,
+                Meetup.start_time <= utcnow(),
+                Meetup.skipped.is_(False),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
+
+
 def _require_pre_start_or_admin(meetup: Meetup, request: Request) -> None:
     """Player attendance changes are pre-meetup; admins keep them at all times."""
     if _meetup_started(meetup) and not getattr(request.state, "is_admin", False):
@@ -1592,18 +1612,7 @@ async def undo_weather_hero(
     meetup = await db.get(Meetup, meetup_id)
     if not meetup:
         raise HTTPException(status_code=404, detail="Meetup not found")
-    next_started = (
-        await db.execute(
-            select(Meetup.id)
-            .where(
-                Meetup.start_time > meetup.start_time,
-                Meetup.start_time <= utcnow(),
-                Meetup.skipped.is_(False),
-            )
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if next_started is not None:
+    if await _next_meetup_started(db, meetup):
         raise HTTPException(
             status_code=409,
             detail="Too late to undo — the next meetup has already started.",

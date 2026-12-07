@@ -350,16 +350,44 @@ async def test_undo_rejected_once_next_meetup_started():
         now = datetime.now(UTC).replace(tzinfo=None)
         sid = await make_meetup_at(ac, now - timedelta(hours=2))
 
+        # Grant one award so the undo/granted flags have something to act on
+        # (players can't join a started meetup; the admin adds them). Joining
+        # a future meetup first provisions the user — and that meetup doubles
+        # as the "later meetup that has not started" below.
+        future_sid = await make_meetup(ac, 4)
+        rj = await ac.post(f"/meetups/{future_sid}/join", headers=hdr("p1"))
+        assert rj.status_code == 200, rj.text
+        p1 = await user_id(ac, "p1")
+        r = await ac.post(
+            f"/meetups/{sid}/admin/attendance?user_id={p1}",
+            headers=hdr("admin"),
+        )
+        assert r.status_code == 200, r.text
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 1
+
         # A later meetup that has not started yet does not block the undo.
-        await make_meetup_at(ac, now + timedelta(hours=1))
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_granted"] is True
+        assert r.json()["weather_hero_undoable"] is True
         r = await ac.delete(
             f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
         )
         assert r.status_code == 200, r.text
-        assert r.json()["revoked"] == 0
+        assert r.json()["revoked"] == 1
+
+        # Re-grant so the started-next case has a grant to refuse undoing.
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 1
 
         # Once a later meetup has started, the undo is a true undo no more.
         next_sid = await make_meetup_at(ac, now - timedelta(minutes=30))
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_undoable"] is False
         r = await ac.delete(
             f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
         )
@@ -368,10 +396,8 @@ async def test_undo_rejected_once_next_meetup_started():
         # A skipped next meetup leaves no trace and does not block either.
         r = await ac.post(f"/meetups/{next_sid}/skip", headers=hdr("admin"))
         assert r.status_code == 200, r.text
-        r = await ac.delete(
-            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
-        )
-        assert r.status_code == 200, r.text
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_undoable"] is True
 
 
 @pytest.mark.asyncio

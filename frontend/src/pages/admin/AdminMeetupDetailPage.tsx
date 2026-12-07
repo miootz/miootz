@@ -561,7 +561,9 @@ export function AdminMeetupDetailPage() {
                 <p className="text-sm font-semibold text-ink">Weather Hero</p>
                 <p className="text-xs text-ink-dim">
                   {detail.weather_hero_granted
-                    ? "Granted to confirmed attendees. Waitlisted holders can burn one to jump the queue. Undo resets the grant so new attendees can receive it too."
+                    ? detail.weather_hero_undoable
+                      ? "Granted to confirmed attendees. Waitlisted holders can burn one to jump the queue. Undo resets the grant so new attendees can receive it too."
+                      : "Granted to confirmed attendees. Waitlisted holders can burn one to jump the queue. Undo is no longer available — the next meetup has started."
                     : "Guarantees a spot: a waitlisted holder can redeem it to bump the last joiner out."}
                 </p>
               </div>
@@ -600,7 +602,10 @@ export function AdminMeetupDetailPage() {
                   setSavingMeta(false);
                 }
               }}
-              disabled={savingMeta}
+              disabled={
+                savingMeta ||
+                (detail.weather_hero_granted && !detail.weather_hero_undoable)
+              }
               className="inline-flex items-center gap-1.5 px-3 py-2 bg-ink text-board text-xs font-bold hover:bg-white/90 disabled:opacity-50 active:scale-[0.98] flex-shrink-0"
             >
               {savingMeta ? (
