@@ -539,6 +539,10 @@ async def get_meetup(
         .scalar_one()
         > 0
     )
+    # Undo stays available only until the next meetup starts.
+    weather_hero_undoable = weather_hero_granted and not await _next_meetup_started(
+        db, meetup
+    )
 
     # Current active/pending match
     current_match = None
@@ -631,6 +635,7 @@ async def get_meetup(
         "my_waitlist_position": my_waitlist_position,
         "my_weather_hero_unused": my_weather_hero_unused,
         "weather_hero_granted": weather_hero_granted,
+        "weather_hero_undoable": weather_hero_undoable,
         "current_match": current_match,
     }
 
@@ -1377,6 +1382,21 @@ def _meetup_started(meetup: Meetup) -> bool:
     return utcnow() >= start
 
 
+async def _next_meetup_started(db: AsyncSession, meetup: Meetup) -> bool:
+    """True once a later (non-skipped) meetup has started."""
+    return (
+        await db.execute(
+            select(Meetup.id)
+            .where(
+                Meetup.start_time > meetup.start_time,
+                Meetup.start_time <= utcnow(),
+                Meetup.skipped.is_(False),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
+
+
 def _require_pre_start_or_admin(meetup: Meetup, request: Request) -> None:
     """Player attendance changes are pre-meetup; admins keep them at all times."""
     if _meetup_started(meetup) and not getattr(request.state, "is_admin", False):
@@ -1573,6 +1593,49 @@ async def grant_weather_hero(
         meetup_id=meetup_id,
     )
     return {"granted": granted}
+
+
+@router.delete("/{meetup_id}/awards/weather-hero")
+async def undo_weather_hero(
+    meetup_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Revoke the unused Weather Hero awards granted for this meetup (e.g.
+    after new attendees joined) so they can be re-granted. Redeemed awards
+    are consumed and stay untouched.
+
+    True undo only: rejected once the next meetup after this one has
+    started, so awards can't be clawed back from meetups in the past.
+    """
+    meetup = await db.get(Meetup, meetup_id)
+    if not meetup:
+        raise HTTPException(status_code=404, detail="Meetup not found")
+    if await _next_meetup_started(db, meetup):
+        raise HTTPException(
+            status_code=409,
+            detail="Too late to undo — the next meetup has already started.",
+        )
+    result = await db.execute(
+        delete(WeatherHeroAward).where(
+            WeatherHeroAward.granted_meetup_id == meetup_id,
+            WeatherHeroAward.used_at.is_(None),
+        )
+    )
+    revoked = result.rowcount
+    rev = await bump_meetup_revision(db, meetup_id)
+    await db.commit()
+    if rev is not None:
+        await notify_meetup_data_changed(meetup_id, rev)
+    log_action(
+        request,
+        "attendance",
+        "award.weather_hero_undone",
+        f"Undid Weather Hero grants for {revoked} attendee(s)",
+        meetup_id=meetup_id,
+    )
+    return {"revoked": revoked}
 
 
 @router.post("/{meetup_id}/awards/weather-hero/redeem")

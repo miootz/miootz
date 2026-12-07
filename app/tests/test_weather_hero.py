@@ -236,6 +236,171 @@ async def test_redeem_with_space_does_not_demote():
 
 
 @pytest.mark.asyncio
+async def test_undo_revokes_grants_and_allows_regrant():
+    async with await client() as ac:
+        sid = await make_meetup(ac, 5)
+        for token in ("p1", "p2", "p3"):
+            rj = await ac.post(f"/meetups/{sid}/join", headers=hdr(token))
+            assert rj.status_code == 200, rj.text
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 3
+
+        r = await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["revoked"] == 3
+
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("p1"))
+        assert r.json()["weather_hero_granted"] is False
+
+        # A new attendee joins after the undo; re-grant reaches all
+        # confirmed attendees again (previous holders included).
+        rj = await ac.post(f"/meetups/{sid}/join", headers=hdr("p4"))
+        assert rj.status_code == 200, rj.text
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 4
+
+
+@pytest.mark.asyncio
+async def test_undo_keeps_redeemed_awards():
+    async with await client() as ac:
+        # Broadcast mode keeps the moved holder waitlisted until redeemed
+        # (auto_promote would re-promote them straight back).
+        start = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1)
+        r = await ac.post(
+            "/meetups/",
+            json={
+                "start_time": start.isoformat(),
+                "location": "Pitch",
+                "min_players": 1,
+                "max_players": 3,
+                "max_teams": 2,
+                "waitlist_mode": "broadcast",
+                "send_push_notifications": False,
+            },
+            headers=hdr("admin"),
+        )
+        assert r.status_code == 201, r.text
+        sid = r.json()["id"]
+        for token in ("p1", "p2", "p3"):
+            await ac.post(f"/meetups/{sid}/join", headers=hdr(token))
+        await ac.post(f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin"))
+
+        # p3 redeems their award, consuming it.
+        p3 = await user_id(ac, "p3")
+        r = await ac.post(
+            f"/meetups/{sid}/admin/move?user_id={p3}&new_status=waitlisted",
+            headers=hdr("admin"),
+        )
+        assert r.status_code == 200, r.text
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero/redeem", headers=hdr("p3")
+        )
+        assert r.status_code == 200, r.text
+
+        # Undo revokes only the two unused awards; the redeemed one stays.
+        r = await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["revoked"] == 2
+
+        async with AsyncSession(engine) as db:
+            remaining = (
+                (
+                    await db.execute(
+                        select(WeatherHeroAward).where(
+                            WeatherHeroAward.granted_meetup_id == sid
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(remaining) == 1
+        assert remaining[0].user_id == p3
+        assert remaining[0].used_at is not None
+
+
+async def make_meetup_at(ac: AsyncClient, start: datetime, max_players: int = 4) -> int:
+    r = await ac.post(
+        "/meetups/",
+        json={
+            "start_time": start.isoformat(),
+            "location": "Pitch",
+            "min_players": 1,
+            "max_players": max_players,
+            "max_teams": 2,
+            "send_push_notifications": False,
+        },
+        headers=hdr("admin"),
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_undo_rejected_once_next_meetup_started():
+    async with await client() as ac:
+        now = datetime.now(UTC).replace(tzinfo=None)
+        sid = await make_meetup_at(ac, now - timedelta(hours=2))
+
+        # Grant one award so the undo/granted flags have something to act on
+        # (players can't join a started meetup; the admin adds them). Joining
+        # a future meetup first provisions the user — and that meetup doubles
+        # as the "later meetup that has not started" below.
+        future_sid = await make_meetup(ac, 4)
+        rj = await ac.post(f"/meetups/{future_sid}/join", headers=hdr("p1"))
+        assert rj.status_code == 200, rj.text
+        p1 = await user_id(ac, "p1")
+        r = await ac.post(
+            f"/meetups/{sid}/admin/attendance?user_id={p1}",
+            headers=hdr("admin"),
+        )
+        assert r.status_code == 200, r.text
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 1
+
+        # A later meetup that has not started yet does not block the undo.
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_granted"] is True
+        assert r.json()["weather_hero_undoable"] is True
+        r = await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["revoked"] == 1
+
+        # Re-grant so the started-next case has a grant to refuse undoing.
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.json()["granted"] == 1
+
+        # Once a later meetup has started, the undo is a true undo no more.
+        next_sid = await make_meetup_at(ac, now - timedelta(minutes=30))
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_undoable"] is False
+        r = await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin")
+        )
+        assert r.status_code == 409, r.text
+
+        # A skipped next meetup leaves no trace and does not block either.
+        r = await ac.post(f"/meetups/{next_sid}/skip", headers=hdr("admin"))
+        assert r.status_code == 200, r.text
+        r = await ac.get(f"/meetups/{sid}", headers=hdr("admin"))
+        assert r.json()["weather_hero_undoable"] is True
+
+
+@pytest.mark.asyncio
 async def test_detail_exposes_award_state():
     async with await client() as ac:
         # Max 4, five join: p5 waitlisted.
