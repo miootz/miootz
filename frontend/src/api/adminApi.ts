@@ -364,6 +364,30 @@ export async function adminGetPlayerHistory(
   return jsonOrThrow(r);
 }
 
+export interface RatingBreakdown {
+  computed_scores: boolean;
+  calculated_skill: number | null;
+  baseline: { seed: number | null; peer: number | null; value: number | null };
+  attributes: {
+    key: "sho" | "pas" | "def" | "pac" | "dri";
+    score: number;
+    weight: number;
+    delta: number;
+  }[];
+  peer_adjustment: { value: number; delta: number } | null;
+  miss_streak: number;
+  miss_decay: number;
+  peer_half_life_meetups: number;
+  meetup_influence: Record<string, number>;
+}
+
+export async function adminGetRatingBreakdown(
+  userId: number
+): Promise<RatingBreakdown> {
+  const r = await apiFetch(`/users/${userId}/rating-breakdown`);
+  return jsonOrThrow(r);
+}
+
 export async function adminUpdateUser(
   userId: number,
   body: AdminUserUpdate

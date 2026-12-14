@@ -29,7 +29,11 @@ from app.services.pocket_id_client import (
     get_user_by_id,
 )
 from app.services.stats_service import get_user_statistics
-from app.services.skill_service import refresh_player_skills, update_user_calculated_skill
+from app.services.skill_service import (
+    get_rating_breakdown,
+    refresh_player_skills,
+    update_user_calculated_skill,
+)
 from app.services.rating_settings import get_rating_settings, selected_rating
 from app.services.template_subscriptions import user_wants_template_notifications
 from app.services.audit import log_action
@@ -702,6 +706,23 @@ async def admin_get_player_history(
         "stats": stats,
         "history": history,
     }
+
+
+@router.get("/{user_id}/rating-breakdown")
+async def get_player_rating_breakdown(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How the player's current computed rating is derived, plus each recent
+    meetup's influence on it. Admins see anyone; a member may view their own."""
+    if not getattr(request.state, "is_admin", False) and current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Admin only")
+    breakdown = await get_rating_breakdown(db, user_id)
+    if breakdown is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return breakdown
 
 
 @router.patch("/{user_id}")

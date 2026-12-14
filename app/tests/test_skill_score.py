@@ -357,6 +357,67 @@ def test_draft_skill_uses_three_for_unrated_players_and_preserves_zero():
     assert draft_skill(0.0) == 0.0
 
 
+async def test_rating_breakdown_shows_peer_influence_and_drops_old_meetups():
+    now = datetime.now(UTC)
+    async with async_session() as db:
+        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
+        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
+        db.add(Meetup(id=1, start_time=now - timedelta(days=3), location="P", max_players=10))
+        db.add_all(
+            Meetup(id=mid, start_time=now - timedelta(days=age), location="P", max_players=10)
+            for mid, age in ((100 + i, 10 + i) for i in range(10))
+        )
+        db.add(Meetup(id=99, start_time=now - timedelta(days=60), location="P", max_players=10))
+        await db.flush()
+        db.add(Attendance(meetup_id=1, user_id=1, status="confirmed"))
+        db.add_all(
+            Rating(meetup_id=mid, rater_id=rater, ratee_id=1, score=5)
+            for mid in (1, 99)
+            for rater in (2, 3, 4)
+        )
+        await db.commit()
+
+        breakdown = await skill_service.get_rating_breakdown(db, 1)
+
+    assert breakdown["computed_scores"] is True
+    # 55/25 blend of seed 3.0 and peer 5.0; default pace/dribbling of 3.0 pulls it down.
+    assert breakdown["baseline"] == {"seed": 3.0, "peer": 5.0, "value": 3.625}
+    assert breakdown["calculated_skill"] == 3.6
+    assert [row["key"] for row in breakdown["attributes"]] == ["pac", "dri"]
+    # Confirming meetup 1 stops an 11-meetup miss streak; meetup 99 sits 11
+    # positions back (peer weight < 0.05) and is too old to influence.
+    assert breakdown["meetup_influence"] == {"1": 1.0}
+
+
+async def test_rating_breakdown_labels_miss_decay_per_meetup():
+    now = datetime.now(UTC)
+    async with async_session() as db:
+        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
+        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
+        db.add_all(
+            Meetup(id=mid, start_time=now - timedelta(days=age), location="P", max_players=10)
+            for mid, age in ((1, 3), (2, 5), (3, 9))
+        )
+        await db.flush()
+        db.add_all(
+            Attendance(meetup_id=mid, user_id=1, status=status)
+            for mid, status in ((1, "waitlisted"), (3, "confirmed"))
+        )
+        db.add_all(Rating(meetup_id=3, rater_id=rater, ratee_id=1, score=5) for rater in (2, 3, 4))
+        await db.commit()
+
+        breakdown = await skill_service.get_rating_breakdown(db, 1)
+
+    assert breakdown["calculated_skill"] == 3.5
+    assert breakdown["miss_streak"] == 2
+    assert breakdown["miss_decay"] == pytest.approx(-0.1)
+    # Missing meetups 1 and 2 each cost a decay step; the old voted meetup 3
+    # keeps the peer baseline (and the decay) alive.
+    assert breakdown["meetup_influence"] == {"1": -0.1, "2": -0.1, "3": 0.5}
+
+
 async def test_disabling_computation_uses_base_everywhere_without_loading_attributes(
     monkeypatch,
 ):
