@@ -121,10 +121,12 @@ async def seed_demo(db: AsyncSession, *, anchor: datetime, scenario: str) -> dic
 
     days_until_friday = (4 - anchor.weekday()) % 7 or 7
     kickoff = (anchor + timedelta(days=days_until_friday)).replace(hour=18, minute=30, second=0, microsecond=0)
+    # Announce at 00:00 on the anchor's own weekday so signups for the seeded
+    # upcoming meetup are always open at the anchor (join is gated on it).
     template = GameTemplate(
         id=1, name='Demo football', timezone='UTC', weekday=4,
         hour=18, minute=30, announce_timezone='UTC',
-        announce_weekday=3, announce_hour=10, announce_minute=0,
+        announce_weekday=anchor.weekday(), announce_hour=0, announce_minute=0,
         location='Example Sports Centre', fee=8, fee_text='8 credits', min_players=10, max_players=15,
         waitlist_mode='auto_promote',
         team_assignment_mode='auto-balanced', match_duration_minutes=10, is_active=True,

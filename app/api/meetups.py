@@ -84,6 +84,7 @@ from app.services.recurring_meetups import (
     materialize_next_meetup,
     notify_new_meetup,
     next_announce_occurrence_utc,
+    prev_announce_occurrence_utc,
 )
 from app.services import weather_service
 from app.core.timeutil import to_utc, utcnow
@@ -1386,6 +1387,27 @@ def _require_pre_start_or_admin(meetup: Meetup, request: Request) -> None:
         )
 
 
+async def _require_signup_open_or_admin(
+    db: AsyncSession, meetup: Meetup, request: Request,
+) -> None:
+    """Players may join only from the template's announce time onward.
+
+    Template meetups materialize before their announce run, so without this
+    gate a member could join before signups opened. Admins keep full access
+    (see skip_meetup: admins manage signups right away)."""
+    if getattr(request.state, "is_admin", False) or not meetup.game_template_id:
+        return
+    template = await db.get(GameTemplate, meetup.game_template_id)
+    if template is None:
+        return
+    opens = prev_announce_occurrence_utc(template, to_utc(meetup.start_time))
+    if opens is not None and utcnow() < opens.replace(tzinfo=None):
+        raise HTTPException(
+            status_code=403,
+            detail="Signups for this meetup have not opened yet.",
+        )
+
+
 class SignupHoldBody(BaseModel):
     token: str = Field(min_length=1, max_length=150)
 
@@ -1434,6 +1456,7 @@ async def join_meetup(
     if not meetup or meetup.skipped:
         raise HTTPException(status_code=404, detail="Meetup not found")
     _require_pre_start_or_admin(meetup, request)
+    await _require_signup_open_or_admin(db, meetup, request)
 
     attendance = await db.scalar(select(Attendance).where(
         Attendance.meetup_id == meetup_id, Attendance.user_id == user_id,

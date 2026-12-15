@@ -101,6 +101,40 @@ def next_announce_occurrence_utc(
     return None
 
 
+def prev_announce_occurrence_utc(
+    template: GameTemplate, before_utc: datetime
+) -> datetime | None:
+    """Most recent *announce* run strictly before `before_utc` (UTC).
+
+    That run is the one that announced (and thereby opened signups for) the
+    meetup starting at `before_utc`."""
+    if template.announce_weekday is None:
+        return None
+    try:
+        z = ZoneInfo(template.announce_timezone or template.timezone)
+    except ZoneInfoNotFoundError:
+        return None
+
+    if before_utc.tzinfo is None:
+        before_utc = before_utc.replace(tzinfo=UTC)
+    loc = before_utc.astimezone(z)
+    loc_date = loc.date()
+
+    for i in range(370):
+        d = loc_date - timedelta(days=i)
+        if d.weekday() != template.announce_weekday:
+            continue
+        cand = datetime.combine(
+            d,
+            time(template.announce_hour or 0, template.announce_minute or 0),
+            tzinfo=z,
+        )
+        if cand < loc:
+            return cand.astimezone(UTC)
+
+    return None
+
+
 async def _create_template_meetup(
     db, template: GameTemplate, t: datetime
 ) -> "Meetup | None":
