@@ -154,6 +154,7 @@ async def admin_generate_invite(
     invite_link = f"{base}/st/{token}"
 
     return {
+        "token": token,
         "invite_link": invite_link,
         "expires_at": expires_at.isoformat(),
     }

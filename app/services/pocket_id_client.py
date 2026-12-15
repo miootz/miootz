@@ -96,17 +96,25 @@ async def get_redeemed_signup_token(user_id: str) -> str | None:
     return None
 
 
-async def list_signup_tokens() -> list[dict[str, Any]]:
+async def list_signup_tokens(
+    *, newest_first: bool = False, limit: int | None = None
+) -> list[dict[str, Any]]:
     """
-    List all signup tokens from Pocket ID.
+    List signup tokens from Pocket ID.
 
     Returns:
         List of token dicts.
     """
     url = f"{_base_url()}/api/signup-tokens"
+    params: dict[str, str] = {}
+    if newest_first:
+        params["sort[column]"] = "createdAt"
+        params["sort[direction]"] = "desc"
+    if limit:
+        params["pagination[limit]"] = str(limit)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(url, headers=_headers())
+            r = await client.get(url, headers=_headers(), params=params or None)
             r.raise_for_status()
             data = r.json()
             if isinstance(data, list):

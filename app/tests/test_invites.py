@@ -1,10 +1,14 @@
 """Tests for user creation and invite flow."""
 
+from datetime import timedelta
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.main import app
 from app.core.database import Base, engine, async_session
+from app.core.timeutil import utcnow
+from app.models.invite import InviteToken
 from app.models.user import User
 
 
@@ -137,6 +141,7 @@ async def test_admin_generate_invite_for_user(monkeypatch):
         )
         assert invite_r.status_code == 200, invite_r.text
         body = invite_r.json()
+        assert body["token"] == "pocket-id-test-token-123"
         assert "/st/" in body["invite_link"]
         assert body["expires_at"]
 
@@ -206,3 +211,88 @@ async def test_admin_list_invites(monkeypatch):
         assert "invite_link" in row
         assert row["used"] is False
         assert row["user_id"] == user_id
+
+
+@pytest.mark.asyncio
+async def test_invite_status_unknown_token():
+    """Unknown tokens 404; the endpoint is public (no Authorization header)."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.get("/invites/status", params={"token": "no-such-token"})
+        assert r.status_code == 404, r.text
+
+
+@pytest.mark.asyncio
+async def test_invite_status_pending_redeemed_unknown(monkeypatch):
+    """Welcome-page polling: pending → redeemed via Pocket ID usage count."""
+    async def _mock_create_signup_token() -> dict:
+        return {"token": "pocket-id-test-token-123", "expiresAt": "2025-01-01T00:00:00"}
+
+    monkeypatch.setattr("app.api.users.create_signup_token", _mock_create_signup_token)
+
+    state = {"usageCount": 0}
+
+    async def _mock_list_signup_tokens(*, newest_first=False, limit=None):
+        # Recent invites must be reachable: Pocket ID pages oldest-first by default.
+        assert newest_first is True
+        assert limit == 100
+        if state["usageCount"] is None:  # Pocket ID unreachable → empty list
+            return []
+        return [{"token": "pocket-id-test-token-123", "usageCount": state["usageCount"]}]
+
+    monkeypatch.setattr("app.api.invites.list_signup_tokens", _mock_list_signup_tokens)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        create_r = await ac.post(
+            "/users",
+            json={"first_name": "Status", "last_name": "Test", "calculated_skill": 3},
+            headers={"Authorization": "Bearer admintoken"},
+        )
+        user_id = create_r.json()["id"]
+        await ac.post(
+            f"/users/{user_id}/invite",
+            headers={"Authorization": "Bearer admintoken"},
+        )
+
+        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "pending"
+        assert "/st/" in body["invite_link"]
+
+        state["usageCount"] = 1
+        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
+        assert r.json()["status"] == "redeemed"
+
+        state["usageCount"] = None
+        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
+        assert r.json()["status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_invite_status_local_used_flag_wins(monkeypatch):
+    """A locally used invite reports redeemed even if Pocket ID says unused."""
+    async with async_session() as db:
+        db.add(
+            InviteToken(
+                token="already-used",
+                first_name="Used",
+                last_name="Invite",
+                expires_at=utcnow() + timedelta(days=1),
+                used=True,
+                user_id=1,
+            )
+        )
+        await db.commit()
+
+    async def _mock_list_signup_tokens(*, newest_first=False, limit=None):
+        return []
+
+    monkeypatch.setattr("app.api.invites.list_signup_tokens", _mock_list_signup_tokens)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        r = await ac.get("/invites/status", params={"token": "already-used"})
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "redeemed"
