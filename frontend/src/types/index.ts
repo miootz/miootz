@@ -70,6 +70,8 @@ export interface Meetup {
   myWaitlistPosition?: number | null;
   /** The viewer's unused Weather Hero awards (from GET /meetups/:id). */
   myWeatherHeroUnused?: number | null;
+  /** UTC ISO when template signups open (from GET /meetups/:id); null = always open. */
+  signupOpensAt?: string | null;
   /** Live match summaries when the viewer is on the matches surface. */
   matches?: MatchSummary[];
 }

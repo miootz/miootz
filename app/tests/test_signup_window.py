@@ -51,6 +51,9 @@ async def test_member_cannot_join_before_signup_opens(scheduled, monkeypatch):
         f"/meetups/{meetup_id}/join", headers={"Authorization": "Bearer p1"},
     )
     assert response.status_code == 403
+    # The detail exposes the open instant so the UI can countdown to it.
+    detail = await client.get(f"/meetups/{meetup_id}", headers={"Authorization": "Bearer p1"})
+    assert detail.json()["signup_opens_at"] == "2026-12-15T12:00:00+00:00"
     async with async_session() as db:
         assert not (await db.scalars(select(Attendance))).all()
 

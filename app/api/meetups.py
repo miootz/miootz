@@ -607,6 +607,14 @@ async def get_meetup(
             "timer_paused": _is_currently_paused(active_match),
         }
 
+    # Signups open at the announce run that materialized this meetup (the last
+    # template announce strictly before kickoff); null = always open.
+    signup_opens = (
+        prev_announce_occurrence_utc(meetup.game_template, to_utc(meetup.start_time))
+        if meetup.game_template
+        else None
+    )
+
     return {
         "id": meetup.id,
         "start_time": meetup.start_time,
@@ -623,6 +631,7 @@ async def get_meetup(
         "content_revision": meetup.content_revision or 0,
         "game_template_id": meetup.game_template_id,
         "game_template": _game_template_json(meetup.game_template),
+        "signup_opens_at": signup_opens.isoformat() if signup_opens else None,
         "duration_minutes": meetup.duration_minutes,
         "max_teams": meetup.max_teams,
         "team_size": meetup.team_size,

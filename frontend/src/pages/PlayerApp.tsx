@@ -64,6 +64,7 @@ function mapDetailToMeetup(detail: MeetupDetail, teams: Team[]): Meetup {
         ? detail.team_assignment_mode : "balanced",
     myWaitlistPosition: detail.my_waitlist_position ?? null,
     myWeatherHeroUnused: detail.my_weather_hero_unused ?? null,
+    signupOpensAt: detail.signup_opens_at ?? null,
   };
 }
 

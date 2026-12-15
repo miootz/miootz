@@ -78,6 +78,8 @@ export interface MeetupListItem {
   confirmed_count?: number;
   /** Admin overview: the meetup's local day (location tz) has begun. */
   is_current?: boolean;
+  /** UTC ISO instant when the template's announce opens signups; null = always open. */
+  signup_opens_at?: string | null;
 }
 
 export interface MeetupListResponse {
