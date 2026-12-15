@@ -91,7 +91,7 @@ function StatBlock({ label, value }: { label: string; value: ReactNode }) {
 function SignedDelta({ value, digits = 2 }: { value: number; digits?: number }) {
 	return (
 		<span
-			className={`font-bold tabular-nums ${value > 0 ? "text-team-a" : "text-danger"}`}
+			className={`font-bold tabular-nums ${value > 0 ? "text-team-a" : "text-live"}`}
 		>
 			{value > 0 ? `+${value.toFixed(digits)}` : value.toFixed(digits)}
 		</span>
