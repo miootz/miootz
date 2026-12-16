@@ -189,6 +189,7 @@ def blend_skill(
     miss_streak: int = 0,
     *,
     peer_adjustment: float | None = None,
+    round_result: bool = True,
 ) -> float | None:
     """Blend the ratings that exist; each attribute adjusts from the neutral 3.0."""
     baseline = seed if peer is None else peer
@@ -208,7 +209,8 @@ def blend_skill(
         skill += 0.25 * peer_adjustment
     if peer is not None or peer_adjustment is not None:
         skill -= min(_MAX_MISS_DECAY, max(0, miss_streak - 1) * 0.1)
-    return round(max(0, min(5, skill)), 1)
+    skill = max(0, min(5, skill))
+    return round(skill, 1) if round_result else skill
 
 
 async def _update_skill(

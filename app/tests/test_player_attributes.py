@@ -237,7 +237,7 @@ async def test_attributes_use_scoped_finished_matches_and_decay(db, match_histor
             "sample": 0,
             "meetups": 0,
             "total_goals": 16,
-            "note": "insufficient evidence",
+            "note": "no recent stats",
         },
         "def": {
             "score": 4.0,
@@ -261,7 +261,7 @@ async def test_attributes_use_scoped_finished_matches_and_decay(db, match_histor
         "sample": 0,
         "meetups": 0,
         "total_goals": 0,
-        "note": "insufficient evidence",
+        "note": "no recent stats",
     }
     prior = await player_attributes.load_player_attributes(db, year=2025)
     assert set(prior) == {previous.id, opponent.id}

@@ -164,7 +164,7 @@ _UNITS = {"sho": "goal", "pas": "assist", "def": "clean sheet"}
 def _attribute_note(key: str, last: int, last3: int, streak: int, has_score: bool) -> str:
     unit = _UNITS[key]
     if not has_score:
-        return "insufficient evidence"
+        return "no recent stats"
     if last > 0:
         plural = unit if last == 1 else unit + "s"
         return f"{last} {plural} last meetup, {last3} total last 3 meetups"

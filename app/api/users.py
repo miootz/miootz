@@ -707,7 +707,6 @@ async def admin_get_player_history(
         return {"history": history}
 
     breakdown = await get_rating_breakdown(db, user_id)
-    current_skill = breakdown["calculated_skill"] if breakdown else None
     peer_value = breakdown["baseline"]["peer"] if breakdown else None
     streak_value = breakdown["miss_streak"] if breakdown else 0
     matches = list(
@@ -742,6 +741,30 @@ async def admin_get_player_history(
             m.id: m
             for m in await db.scalars(select(Meetup).where(Meetup.id.in_(meetup_ids)))
         }
+        full_combined = player_attributes_service.combine_attribute_evidence(
+            meetups_map, raw
+        )
+        scores_full = {
+            key: evidence["score"]
+            for key, evidence in player_attributes_service.effective_player_attributes(
+                user, full_combined
+            ).items()
+            if evidence.get("score") is not None
+        }
+        scores_full.update(player_attributes_service.pace_and_dribbling(user))
+        adj_value = (
+            breakdown["peer_adjustment"]["value"]
+            if breakdown and breakdown.get("peer_adjustment")
+            else None
+        )
+        current_pre = blend_skill(
+            user.seed_skill,
+            peer_value,
+            scores_full,
+            streak_value,
+            peer_adjustment=adj_value,
+            round_result=False,
+        )
         for mid in meetup_ids:
             row = raw.get(mid, {}).get(str(user_id), {})
             ex_combined = player_attributes_service.combine_attribute_evidence(
@@ -756,14 +779,21 @@ async def admin_get_player_history(
                 if evidence.get("score") is not None
             }
             scores_ex.update(player_attributes_service.pace_and_dribbling(user))
-            skill_ex = blend_skill(user.seed_skill, peer_value, scores_ex, streak_value)
+            skill_ex = blend_skill(
+                user.seed_skill,
+                peer_value,
+                scores_ex,
+                streak_value,
+                peer_adjustment=adj_value,
+                round_result=False,
+            )
             perf[mid] = {
                 "goals": row.get("sho", {}).get("count", 0),
                 "assists": row.get("pas", {}).get("count", 0),
                 "cleansheets": row.get("def", {}).get("count", 0),
                 "perf_effect": (
-                    round(current_skill - skill_ex, 2)
-                    if current_skill is not None and skill_ex is not None
+                    round(current_pre - skill_ex, 2)
+                    if current_pre is not None and skill_ex is not None
                     else None
                 ),
             }

@@ -353,10 +353,10 @@ export function AdminPlayerDetailPage() {
 
 			{/* Rating breakdown */}
 			{breakdown?.computed_scores && (
-				<section className="space-y-3">
-					<h2 className="text-base sm:text-lg font-semibold text-ink">
+				<details className="space-y-3">
+					<summary className="cursor-pointer text-base sm:text-lg font-semibold text-ink">
 						Rating breakdown
-					</h2>
+					</summary>
 					<div className="border border-line bg-panel px-4 sm:px-6">
 						<dl className="divide-y divide-line text-sm">
 							<div className="flex items-center justify-between gap-3 py-2.5">
@@ -423,7 +423,7 @@ export function AdminPlayerDetailPage() {
 							</div>
 						</dl>
 					</div>
-				</section>
+				</details>
 			)}
 
 			{/* Profile */}
