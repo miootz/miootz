@@ -41,6 +41,7 @@ from app.services.skill_service import (
     update_user_calculated_skill,
 )
 from app.services.rating_settings import get_rating_settings, selected_rating
+from app.services.rating_windows import meetup_end_time, utc_now
 from app.services.template_subscriptions import user_wants_template_notifications
 from app.services.audit import log_action
 from pydantic import BaseModel, ConfigDict, Field
@@ -710,11 +711,7 @@ async def admin_get_player_history(
     peer_value = breakdown["baseline"]["peer"] if breakdown else None
     streak_value = breakdown["miss_streak"] if breakdown else 0
     matches = list(
-        await db.scalars(
-            select(MeetupMatch).where(
-                MeetupMatch.meetup_id.in_(meetup_ids), MeetupMatch.status == "completed"
-            )
-        )
+        await db.scalars(select(MeetupMatch).where(MeetupMatch.status == "completed"))
     )
     perf: dict[int, dict] = {}
     if matches:
@@ -729,25 +726,25 @@ async def admin_get_player_history(
         subbed = set(
             await db.scalars(
                 select(MatchSubstitution.match_id).where(
-                    MatchSubstitution.match_id.in_(match_ids),
-                    MatchSubstitution.clock_secs.is_not(None),
+                    MatchSubstitution.clock_secs.is_not(None)
                 )
             )
         )
         raw = player_attributes_service.attribute_evidence_by_meetup(
             matches, goals_by_match, subbed
         )
-        meetups_map = {
+        meetups_all = {
             m.id: m
-            for m in await db.scalars(select(Meetup).where(Meetup.id.in_(meetup_ids)))
+            for m in await db.scalars(select(Meetup).where(Meetup.skipped.is_(False)))
+            if meetup_end_time(m) <= utc_now()
         }
         full_combined = player_attributes_service.combine_attribute_evidence(
-            meetups_map, raw
+            meetups_all, raw
         )
         scores_full = {
             key: evidence["score"]
             for key, evidence in player_attributes_service.effective_player_attributes(
-                user, full_combined
+                user, full_combined.get(user_id, {})
             ).items()
             if evidence.get("score") is not None
         }
@@ -768,13 +765,13 @@ async def admin_get_player_history(
         for mid in meetup_ids:
             row = raw.get(mid, {}).get(str(user_id), {})
             ex_combined = player_attributes_service.combine_attribute_evidence(
-                {k: v for k, v in meetups_map.items() if k != mid},
+                {k: v for k, v in meetups_all.items() if k != mid},
                 {k: v for k, v in raw.items() if k != mid},
             )
             scores_ex = {
                 key: evidence["score"]
                 for key, evidence in player_attributes_service.effective_player_attributes(
-                    user, ex_combined
+                    user, ex_combined.get(user_id, {})
                 ).items()
                 if evidence.get("score") is not None
             }

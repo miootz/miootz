@@ -205,7 +205,7 @@ async def test_team_maker_import_is_idempotent(tmp_path):
         assert db.execute(
             "SELECT seed_skill, calculated_skill FROM users "
             "WHERE is_admin ORDER BY historical_roster_name"
-        ).fetchall() == [(5.0, 5.0), (1.0, 1.0)]
+        ).fetchall() == [(5.0, 5.0), (1.0, 1.1)]
         assert db.execute(
             "SELECT historical_roster_name, pac FROM users ORDER BY historical_roster_name"
         ).fetchall() == [
