@@ -20,6 +20,14 @@ from app.services.rating_windows import meetup_end_time
 _MAX_MISS_DECAY = 1.0
 _PEER_HALF_LIFE_MEETUPS = 2
 _ATTRIBUTE_WEIGHTS = {"sho": 0.06, "pas": 0.05, "def": 0.05, "pac": 0.02, "dri": 0.02}
+# Attributes adjust from this neutral internal score (75 on the 50-100 scale),
+# so defaults contribute zero and never drag high or low ratings.
+_NEUTRAL_ATTRIBUTE = 3.0
+_SEED_BLEND_WEIGHT = 55
+_PEER_BLEND_WEIGHT = 25
+# A meetup whose peer weight decays below this cannot move the rating by a
+# visible 0.1, so it is "too old to influence" and gets no breakdown label.
+_PEER_INFLUENCE_MIN_WEIGHT = 0.05
 
 
 def _utc_now() -> datetime:
@@ -94,6 +102,11 @@ async def get_consecutive_miss_streak(
         )
         confirmed_ids = {row[0] for row in result.fetchall()}
 
+    return _streak_over(locked_ids, confirmed_ids)
+
+
+def _streak_over(locked_ids: list[int], confirmed_ids: set[int]) -> int:
+    """Consecutive missed meetups counting newest-first over an in-memory list."""
     streak = 0
     for sid in locked_ids:
         if sid in confirmed_ids:
@@ -176,24 +189,28 @@ def blend_skill(
     miss_streak: int = 0,
     *,
     peer_adjustment: float | None = None,
+    round_result: bool = True,
 ) -> float | None:
-    """Blend the ratings that exist, with missing attribute weight left on the baseline."""
+    """Blend the ratings that exist; each attribute adjusts from the neutral 3.0."""
     baseline = seed if peer is None else peer
     if baseline is None:
         return None
     if seed is not None and peer is not None:
-        baseline = (55 * seed + 25 * peer) / 80
+        baseline = (
+            _SEED_BLEND_WEIGHT * seed + _PEER_BLEND_WEIGHT * peer
+        ) / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT)
 
     skill = baseline
     for key, weight in _ATTRIBUTE_WEIGHTS.items():
         score = attributes.get(key)
         if score is not None:
-            skill += weight * (score - baseline)
+            skill += weight * (score - _NEUTRAL_ATTRIBUTE)
     if peer_adjustment is not None:
         skill += 0.25 * peer_adjustment
     if peer is not None or peer_adjustment is not None:
         skill -= min(_MAX_MISS_DECAY, max(0, miss_streak - 1) * 0.1)
-    return round(max(0, min(5, skill)), 1)
+    skill = max(0, min(5, skill))
+    return round(skill, 1) if round_result else skill
 
 
 async def _update_skill(
@@ -330,3 +347,157 @@ async def recalculate_skills_for_attendance_change(
     )
     if result.scalar_one_or_none() is not None:
         await update_user_calculated_skill(db, user_id=changed_user_id)
+
+
+async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
+    """Explain how the player's current computed rating is derived.
+
+    Reuses the exact inputs of `_update_skill`. Per-meetup influence is a
+    counterfactual: the rating as it would be without that meetup's peer
+    votes and attendance. Attribute evidence is deliberately not excluded
+    per meetup -- it decays over ~3 weeks and only shifts when a threshold
+    is crossed, so per-meetup attribution would recompute global evidence
+    for a contribution that is almost always zero."""
+    user = await db.get(User, user_id)
+    if user is None:
+        return None
+    settings = await get_rating_settings(db)
+    if not settings.computed_scores:
+        return {"computed_scores": False}
+
+    attributes = (await load_player_attributes(db)).get(user_id, {})
+    pairs = await _load_peer_pairs(db, settings.peer_rating_mode, user_id)
+    positions = (
+        {} if settings.peer_rating_mode == "off" else await _peer_meetup_positions(db)
+    )
+    locked_ids = await _get_locked_meetup_ids(db)
+    votes = [
+        vote
+        for vote in await db.scalars(
+            select(Rating).where(
+                Rating.ratee_id == user_id,
+                Rating.rater_id != user_id,
+                Rating.score.between(1, 5),
+            )
+        )
+        if vote.meetup_id in positions
+    ]
+    if pairs is not None:
+        votes = [
+            vote
+            for vote in votes
+            if (
+                min(vote.rater_id, user_id),
+                max(vote.rater_id, user_id),
+            )
+            in pairs.get(vote.meetup_id, ())
+        ]
+    confirmed_ids = (
+        {
+            row[0]
+            for row in await db.execute(
+                select(Attendance.meetup_id).where(
+                    Attendance.user_id == user_id,
+                    Attendance.status == "confirmed",
+                    Attendance.meetup_id.in_(locked_ids),
+                )
+            )
+        }
+        if locked_ids
+        else set()
+    )
+
+    anchor = user.seed_skill if user.seed_skill is not None else 3.0
+    peer, adjustment = await _get_weighted_peer_average(
+        db, user_id, pairs, positions, anchor, votes=votes
+    )
+    has_peer = peer is not None or adjustment is not None
+    streak = _streak_over(locked_ids, confirmed_ids) if has_peer else 0
+    eff = effective_player_attributes(user, attributes)
+    scores = {key: evidence["score"] for key, evidence in eff.items()}
+    scores.update(pace_and_dribbling(user))
+    seed = anchor if adjustment is not None else user.seed_skill
+    current = blend_skill(seed, peer, scores, streak, peer_adjustment=adjustment)
+
+    baseline = seed if peer is None else peer
+    if seed is not None and peer is not None:
+        baseline = (
+            _SEED_BLEND_WEIGHT * seed + _PEER_BLEND_WEIGHT * peer
+        ) / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT)
+
+    attribute_rows = [
+        {
+            "key": key,
+            "score": scores.get(key),
+            "weight": weight,
+            "delta": (
+                round(weight * (scores[key] - _NEUTRAL_ATTRIBUTE), 2)
+                if scores.get(key) is not None
+                else 0.0
+            ),
+            "note": eff.get(key, {}).get("note"),
+        }
+        for key, weight in _ATTRIBUTE_WEIGHTS.items()
+    ]
+
+    by_meetup: dict[int, set[int]] = defaultdict(set)
+    for vote in votes:
+        by_meetup[vote.meetup_id].add(vote.rater_id)
+    qualified = {mid for mid, raters in by_meetup.items() if len(raters) >= 3}
+    candidates = set(locked_ids)
+    if qualified:
+        latest_position = min(positions[mid] for mid in qualified)
+        candidates |= {
+            mid
+            for mid in qualified
+            if 0.5 ** ((positions[mid] - latest_position) / _PEER_HALF_LIFE_MEETUPS)
+            >= _PEER_INFLUENCE_MIN_WEIGHT
+        }
+
+    influence: dict[int, float] = {}
+    if current is not None:
+        for mid in candidates:
+            votes_ex = [vote for vote in votes if vote.meetup_id != mid]
+            peer_ex, adj_ex = await _get_weighted_peer_average(
+                db, user_id, pairs, positions, anchor, votes=votes_ex
+            )
+            streak_ex = (
+                _streak_over(
+                    [sid for sid in locked_ids if sid != mid], confirmed_ids - {mid}
+                )
+                if peer_ex is not None or adj_ex is not None
+                else 0
+            )
+            skill_ex = blend_skill(
+                anchor if adj_ex is not None else user.seed_skill,
+                peer_ex,
+                scores,
+                streak_ex,
+                peer_adjustment=adj_ex,
+            )
+            if skill_ex is None:
+                continue
+            delta = round(current - skill_ex, 1)
+            if delta:
+                influence[mid] = delta
+
+    return {
+        "computed_scores": True,
+        "calculated_skill": current,
+        "baseline": {"seed": seed, "peer": peer, "value": baseline},
+        "attributes": attribute_rows,
+        "peer_adjustment": (
+            None
+            if adjustment is None
+            else {"value": adjustment, "delta": round(0.25 * adjustment, 2)}
+        ),
+        "miss_streak": streak,
+        "miss_decay": (
+            -min(_MAX_MISS_DECAY, max(0, streak - 1) * 0.1) if has_peer else 0.0
+        ),
+        "peer_half_life_meetups": _PEER_HALF_LIFE_MEETUPS,
+        "peer_share": _PEER_BLEND_WEIGHT / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT),
+        "meetup_influence": {
+            str(mid): delta for mid, delta in sorted(influence.items())
+        },
+    }

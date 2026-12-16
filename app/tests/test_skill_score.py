@@ -171,8 +171,8 @@ async def test_peer_decay_counts_meetups_and_weights_averages_not_vote_counts():
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("everyone", [3.6, 4.1, None, 2.0, 3.7]),
-        ("teammates-only", [3.6, 4.1, None, 2.0, None]),
+        ("everyone", [3.6, 4.2, None, 2.0, 3.7]),
+        ("teammates-only", [3.6, 4.2, None, 2.0, None]),
         ("off", [3.0, 4.0, None, 2.0, None]),
     ],
 )
@@ -263,10 +263,10 @@ async def test_global_refresh_batches_reads_and_matches_individual_updates(mode,
         assert (await db.get(User, 3)).calculated_skill == 4.0
 
 
-def test_blend_keeps_missing_attribute_weight_on_baseline():
+def test_blend_adjusts_attributes_from_the_neutral_score():
     attributes = {"sho": 3.4, "pas": 2.7, "def": 3.4, "pac": 4.0, "dri": None}
-    assert blend_skill(3.4, 4.2, attributes) == 3.6
-    assert blend_skill(3.4, 4.2, attributes, miss_streak=3) == 3.4
+    assert blend_skill(3.4, 4.2, attributes) == 3.7
+    assert blend_skill(3.4, 4.2, attributes, miss_streak=3) == 3.5
     assert blend_skill(3.4, None, attributes, miss_streak=3) == 3.4
     assert blend_skill(0.0, None, {}) == 0.0
     assert blend_skill(None, None, attributes) is None
@@ -292,15 +292,14 @@ async def test_attributes_in_rankings_profile_and_admin_edit():
         assert rankings.json()["total"] == 20
         rows = rankings.json()["rows"]
         assert len(rows) == 3
-        assert [row["pas"] for row in rows] == sorted(
-            [row["pas"] for row in rows], reverse=True
-        )
+        pas_values = [row["pas"] for row in rows]
+        assert pas_values == sorted(pas_values, key=lambda v: v if v is not None else -1e9, reverse=True)
 
         profile = await client.get("/users/me/stats", headers=headers)
         assert profile.status_code == 200, profile.text
         attrs = profile.json()["attributes"]
-        assert attrs["sho"]["sample"] == 12
-        assert attrs["def"]["meetups"] == 3
+        assert attrs["sho"]["sample"] == 2
+        assert attrs["def"]["meetups"] == 2
         assert profile.json()["base_rating"] == 4.2
         assert attrs["pac"] == 2.5
         assert attrs["dri"] == 4.0
@@ -355,6 +354,67 @@ async def test_attributes_in_rankings_profile_and_admin_edit():
 def test_draft_skill_uses_three_for_unrated_players_and_preserves_zero():
     assert draft_skill(None) == 3.0
     assert draft_skill(0.0) == 0.0
+
+
+async def test_rating_breakdown_shows_peer_influence_and_drops_old_meetups():
+    now = datetime.now(UTC)
+    async with async_session() as db:
+        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
+        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
+        db.add(Meetup(id=1, start_time=now - timedelta(days=3), location="P", max_players=10))
+        db.add_all(
+            Meetup(id=mid, start_time=now - timedelta(days=age), location="P", max_players=10)
+            for mid, age in ((100 + i, 10 + i) for i in range(10))
+        )
+        db.add(Meetup(id=99, start_time=now - timedelta(days=60), location="P", max_players=10))
+        await db.flush()
+        db.add(Attendance(meetup_id=1, user_id=1, status="confirmed"))
+        db.add_all(
+            Rating(meetup_id=mid, rater_id=rater, ratee_id=1, score=5)
+            for mid in (1, 99)
+            for rater in (2, 3, 4)
+        )
+        await db.commit()
+
+        breakdown = await skill_service.get_rating_breakdown(db, 1)
+
+    assert breakdown["computed_scores"] is True
+    # 55/25 blend of seed 3.0 and peer 5.0; default pace/dribbling of 3.0 pulls it down.
+    assert breakdown["baseline"] == {"seed": 3.0, "peer": 5.0, "value": 3.625}
+    assert breakdown["calculated_skill"] == 3.6
+    assert [row["key"] for row in breakdown["attributes"]] == ["sho", "pas", "def", "pac", "dri"]
+    # Confirming meetup 1 stops an 11-meetup miss streak; meetup 99 sits 11
+    # positions back (peer weight < 0.05) and is too old to influence.
+    assert breakdown["meetup_influence"] == {"1": 1.0}
+
+
+async def test_rating_breakdown_labels_miss_decay_per_meetup():
+    now = datetime.now(UTC)
+    async with async_session() as db:
+        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
+        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
+        db.add_all(
+            Meetup(id=mid, start_time=now - timedelta(days=age), location="P", max_players=10)
+            for mid, age in ((1, 3), (2, 5), (3, 9))
+        )
+        await db.flush()
+        db.add_all(
+            Attendance(meetup_id=mid, user_id=1, status=status)
+            for mid, status in ((1, "waitlisted"), (3, "confirmed"))
+        )
+        db.add_all(Rating(meetup_id=3, rater_id=rater, ratee_id=1, score=5) for rater in (2, 3, 4))
+        await db.commit()
+
+        breakdown = await skill_service.get_rating_breakdown(db, 1)
+
+    assert breakdown["calculated_skill"] == 3.5
+    assert breakdown["miss_streak"] == 2
+    assert breakdown["miss_decay"] == pytest.approx(-0.1)
+    # Missing meetups 1 and 2 each cost a decay step; the old voted meetup 3
+    # keeps the peer baseline (and the decay) alive.
+    assert breakdown["meetup_influence"] == {"1": -0.1, "2": -0.1, "3": 0.5}
 
 
 async def test_disabling_computation_uses_base_everywhere_without_loading_attributes(

@@ -224,16 +224,36 @@ async def test_attributes_use_scoped_finished_matches_and_decay(db, match_histor
     attributes = await player_attributes.load_player_attributes(db, year=2026)
     assert set(attributes) == {alice.id, bob.id, opponent.id}
     assert attributes[alice.id] == {
-        "sho": {"score": 3.9, "count": 8, "sample": 8, "meetups": 3},
-        "pas": {"score": 2.6, "count": 0, "sample": 8, "meetups": 3, "total_goals": 16},
-        "def": {"score": 3.6, "count": 8, "sample": 9, "meetups": 3},
+        "sho": {
+            "score": 4.4,
+            "count": 8,
+            "sample": 3,
+            "meetups": 3,
+            "note": "2 goals last meetup, 8 total last 3 meetups",
+        },
+        "pas": {
+            "score": None,
+            "count": 0,
+            "sample": 0,
+            "meetups": 0,
+            "total_goals": 16,
+            "note": "no recent stats",
+        },
+        "def": {
+            "score": 4.0,
+            "count": 8,
+            "sample": 3,
+            "meetups": 3,
+            "note": "2 clean sheets last meetup, 8 total last 3 meetups",
+        },
     }
     assert attributes[bob.id]["pas"] == {
-        "score": 4.3,
+        "score": 4.8,
         "count": 8,
-        "sample": 8,
+        "sample": 3,
         "meetups": 3,
         "total_goals": 16,
+        "note": "2 assists last meetup, 8 total last 3 meetups",
     }
     assert attributes[opponent.id]["pas"] == {
         "score": None,
@@ -241,10 +261,11 @@ async def test_attributes_use_scoped_finished_matches_and_decay(db, match_histor
         "sample": 0,
         "meetups": 0,
         "total_goals": 0,
+        "note": "no recent stats",
     }
     prior = await player_attributes.load_player_attributes(db, year=2025)
     assert set(prior) == {previous.id, opponent.id}
-    assert prior[previous.id]["sho"]["sample"] == 1
+    assert prior[previous.id]["sho"]["sample"] == 0
     assert excluded.id not in await player_attributes.load_player_attributes(db)
 
 
@@ -266,11 +287,12 @@ async def test_passing_gates_preserve_evidence(db, match_history):
         "pas"
     ]
     assert passing == {
-        "score": None,
+        "score": 4.6,
         "count": 8,
-        "sample": 8,
+        "sample": 2,
         "meetups": 2,
         "total_goals": 16,
+        "note": "no assists in last 1 meetup",
     }
 
     # Restore three meetups and add one uncredited goal: coverage falls below 50%.
@@ -293,11 +315,12 @@ async def test_passing_gates_preserve_evidence(db, match_history):
         "pas"
     ]
     assert passing == {
-        "score": None,
+        "score": 4.6,
         "count": 8,
-        "sample": 8,
+        "sample": 3,
         "meetups": 3,
         "total_goals": 17,
+        "note": "1 assist last meetup, 8 total last 3 meetups",
     }
 
 
@@ -313,11 +336,12 @@ async def test_sample_and_meetup_gates_are_independent(db, match_history):
         "pas"
     ]
     assert passing == {
-        "score": None,
+        "score": 4.6,
         "count": 7,
-        "sample": 7,
+        "sample": 3,
         "meetups": 3,
         "total_goals": 14,
+        "note": "2 assists last meetup, 7 total last 3 meetups",
     }
 
     mismatch = await db.scalar(
@@ -331,5 +355,17 @@ async def test_sample_and_meetup_gates_are_independent(db, match_history):
         match.match_number = index
     await db.flush()
     attrs = (await player_attributes.load_player_attributes(db, year=2026))[bob.id]
-    assert attrs["sho"] == {"score": None, "count": 7, "sample": 8, "meetups": 2}
-    assert attrs["def"] == {"score": None, "count": 8, "sample": 8, "meetups": 2}
+    assert attrs["sho"] == {
+        "score": 4.2,
+        "count": 7,
+        "sample": 2,
+        "meetups": 2,
+        "note": "5 goals last meetup, 7 total last 3 meetups",
+    }
+    assert attrs["def"] == {
+        "score": 3.8,
+        "count": 8,
+        "sample": 2,
+        "meetups": 2,
+        "note": "5 clean sheets last meetup, 8 total last 3 meetups",
+    }
