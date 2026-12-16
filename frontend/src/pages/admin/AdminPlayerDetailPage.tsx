@@ -393,7 +393,9 @@ export function AdminPlayerDetailPage() {
 										)}
 									</dt>
 									<dd className="flex items-center gap-3 tabular-nums">
-										<span className="text-ink-dim">{toAttributeScale(attr.score)}</span>
+										<span className="text-ink-dim">
+											{attr.score != null ? toAttributeScale(attr.score) : "—"}
+										</span>
 										<SignedDelta value={attr.delta} />
 									</dd>
 								</div>
@@ -697,7 +699,7 @@ export function AdminPlayerDetailPage() {
 													<span title="Goals · assists · clean sheets at this meetup">
 														{row.goals}G · {row.assists}A · {row.cleansheets}C
 													</span>
-													{row.perf_effect != null && row.perf_effect !== 0 && (
+													{row.perf_effect != null && (
 														<span
 															className="ml-2 text-xs"
 															title="Effect on current rating from this meetup's match stats"
@@ -758,7 +760,7 @@ export function AdminPlayerDetailPage() {
 											</span>
 											<span className="ml-auto text-xs text-ink-dim tabular-nums">
 												{row.goals}G · {row.assists}A · {row.cleansheets}C
-												{row.perf_effect != null && row.perf_effect !== 0 && (
+												{row.perf_effect != null && (
 													<span
 														className="ml-1.5"
 														title="Effect on current rating from this meetup's match stats"

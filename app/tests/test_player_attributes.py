@@ -287,12 +287,12 @@ async def test_passing_gates_preserve_evidence(db, match_history):
         "pas"
     ]
     assert passing == {
-        "score": None,
+        "score": 4.6,
         "count": 8,
         "sample": 2,
         "meetups": 2,
         "total_goals": 16,
-        "note": "insufficient evidence",
+        "note": "no assists in last 1 meetup",
     }
 
     # Restore three meetups and add one uncredited goal: coverage falls below 50%.
@@ -336,12 +336,12 @@ async def test_sample_and_meetup_gates_are_independent(db, match_history):
         "pas"
     ]
     assert passing == {
-        "score": None,
+        "score": 4.6,
         "count": 7,
         "sample": 3,
         "meetups": 3,
         "total_goals": 14,
-        "note": "insufficient evidence",
+        "note": "2 assists last meetup, 7 total last 3 meetups",
     }
 
     mismatch = await db.scalar(
@@ -356,16 +356,16 @@ async def test_sample_and_meetup_gates_are_independent(db, match_history):
     await db.flush()
     attrs = (await player_attributes.load_player_attributes(db, year=2026))[bob.id]
     assert attrs["sho"] == {
-        "score": None,
+        "score": 4.2,
         "count": 7,
         "sample": 2,
         "meetups": 2,
-        "note": "insufficient evidence",
+        "note": "5 goals last meetup, 7 total last 3 meetups",
     }
     assert attrs["def"] == {
-        "score": None,
+        "score": 3.8,
         "count": 8,
         "sample": 2,
         "meetups": 2,
-        "note": "insufficient evidence",
+        "note": "5 clean sheets last meetup, 8 total last 3 meetups",
     }

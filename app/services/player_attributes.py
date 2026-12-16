@@ -217,7 +217,7 @@ def combine_attribute_evidence(meetups: dict[int, Meetup], evidence: dict[int, d
             last = recent[0][1] if recent else 0
             last3 = sum(value for _, value in recent)
             streak = streaks[uid][key]
-            if attrs[key]["count"] >= 8 and attrs[key]["meetups"] >= 3:
+            if attrs[key]["count"] >= 3 and attrs[key]["meetups"] >= 2:
                 prior_num, prior_den = _PRIORS[key]
                 score = _score(
                     (weighted[uid][key + "_num"] + prior_num)

@@ -374,7 +374,7 @@ export interface RatingBreakdown {
   baseline: { seed: number | null; peer: number | null; value: number | null };
   attributes: {
     key: "sho" | "pas" | "def" | "pac" | "dri";
-    score: number;
+    score: number | null;
     weight: number;
     delta: number;
     note: string | null;

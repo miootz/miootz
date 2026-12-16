@@ -383,7 +383,7 @@ async def test_rating_breakdown_shows_peer_influence_and_drops_old_meetups():
     # 55/25 blend of seed 3.0 and peer 5.0; default pace/dribbling of 3.0 pulls it down.
     assert breakdown["baseline"] == {"seed": 3.0, "peer": 5.0, "value": 3.625}
     assert breakdown["calculated_skill"] == 3.6
-    assert [row["key"] for row in breakdown["attributes"]] == ["pac", "dri"]
+    assert [row["key"] for row in breakdown["attributes"]] == ["sho", "pas", "def", "pac", "dri"]
     # Confirming meetup 1 stops an 11-meetup miss streak; meetup 99 sits 11
     # positions back (peer weight < 0.05) and is too old to influence.
     assert breakdown["meetup_influence"] == {"1": 1.0}

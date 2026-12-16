@@ -426,13 +426,16 @@ async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
     attribute_rows = [
         {
             "key": key,
-            "score": scores[key],
+            "score": scores.get(key),
             "weight": weight,
-            "delta": round(weight * (scores[key] - _NEUTRAL_ATTRIBUTE), 2),
+            "delta": (
+                round(weight * (scores[key] - _NEUTRAL_ATTRIBUTE), 2)
+                if scores.get(key) is not None
+                else 0.0
+            ),
             "note": eff.get(key, {}).get("note"),
         }
         for key, weight in _ATTRIBUTE_WEIGHTS.items()
-        if scores.get(key) is not None
     ]
 
     by_meetup: dict[int, set[int]] = defaultdict(set)
