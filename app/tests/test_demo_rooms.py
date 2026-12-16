@@ -154,10 +154,27 @@ async def exercise_room(directory, room):
         )
 
         if room == "squad":
+            # Open the signup window now (the demo seeds it 2 h after the anchor
+            # to exercise the countdown); this test covers roster capacity, not
+            # the gate (see test_signup_window.py). The idle reset re-seeds the
+            # template, so reopen after it too.
+            async def open_signup_window():
+                upd = await client.patch(
+                    "/game-templates/1",
+                    json={
+                        "announce_weekday": datetime.now(UTC).weekday(),
+                        "announce_hour": 0,
+                        "announce_minute": 0,
+                    },
+                    headers=admin,
+                )
+                assert upd.status_code == 200, upd.text
+
+            await open_signup_window()
             newcomer = await sign_in("newcomer")
-            second = await sign_in("waitlisted")
             join = await client.post("/meetups/1/join", headers=newcomer)
             assert join.json()["status"] == "confirmed"
+            second = await sign_in("waitlisted")
             join = await client.post("/meetups/1/join", headers=second)
             assert join.json()["status"] == "waitlisted"
         else:
@@ -227,6 +244,7 @@ async def exercise_room(directory, room):
             [] if room == "squad" else ["pending"]
         )
         if room == "squad":
+            await open_signup_window()
             assert (await client.post("/meetups/1/join", headers=newcomer)).json()["status"] == "confirmed"
             assert (await client.post("/meetups/1/join", headers=second)).json()["status"] == "waitlisted"
 
