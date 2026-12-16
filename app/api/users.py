@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Any
 
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,8 +21,11 @@ from app.models.user_notification_preference import (
 from app.models.web_push_subscription import WebPushSubscription
 from app.schemas.user import SPECIALTY_OPTIONS, UserProfileUpdate
 from app.models.invite import InviteToken
+from app.models.match import MatchSubstitution, MeetupMatch
+from app.models.match_goal import MatchGoal
 from app.models.meetup import Attendance, MatchScore, Meetup
 from app.models.rating import Rating
+from app.services import player_attributes as player_attributes_service
 from app.services import rankings_service
 from app.services.web_push import send_test_push
 from app.services.pocket_id_client import (
@@ -29,8 +34,14 @@ from app.services.pocket_id_client import (
     get_user_by_id,
 )
 from app.services.stats_service import get_user_statistics
-from app.services.skill_service import refresh_player_skills, update_user_calculated_skill
+from app.services.skill_service import (
+    blend_skill,
+    get_rating_breakdown,
+    refresh_player_skills,
+    update_user_calculated_skill,
+)
 from app.services.rating_settings import get_rating_settings, selected_rating
+from app.services.rating_windows import meetup_end_time, utc_now
 from app.services.template_subscriptions import user_wants_template_notifications
 from app.services.audit import log_action
 from pydantic import BaseModel, ConfigDict, Field
@@ -696,12 +707,124 @@ async def admin_get_player_history(
     if history_only:
         return {"history": history}
 
+    breakdown = await get_rating_breakdown(db, user_id)
+    peer_value = breakdown["baseline"]["peer"] if breakdown else None
+    streak_value = breakdown["miss_streak"] if breakdown else 0
+    matches = list(
+        await db.scalars(select(MeetupMatch).where(MeetupMatch.status == "completed"))
+    )
+    perf: dict[int, dict] = {}
+    if matches:
+        match_ids = [m.id for m in matches]
+        goals_by_match: dict[int, list] = defaultdict(list)
+        for goal in await db.scalars(
+            select(MatchGoal).where(
+                MatchGoal.match_id.in_(match_ids), MatchGoal.deleted_at.is_(None)
+            )
+        ):
+            goals_by_match[goal.match_id].append(goal)
+        subbed = set(
+            await db.scalars(
+                select(MatchSubstitution.match_id).where(
+                    MatchSubstitution.clock_secs.is_not(None)
+                )
+            )
+        )
+        raw = player_attributes_service.attribute_evidence_by_meetup(
+            matches, goals_by_match, subbed
+        )
+        meetups_all = {
+            m.id: m
+            for m in await db.scalars(select(Meetup).where(Meetup.skipped.is_(False)))
+            if meetup_end_time(m) <= utc_now()
+        }
+        full_combined = player_attributes_service.combine_attribute_evidence(
+            meetups_all, raw
+        )
+        scores_full = {
+            key: evidence["score"]
+            for key, evidence in player_attributes_service.effective_player_attributes(
+                user, full_combined.get(user_id, {})
+            ).items()
+            if evidence.get("score") is not None
+        }
+        scores_full.update(player_attributes_service.pace_and_dribbling(user))
+        adj_value = (
+            breakdown["peer_adjustment"]["value"]
+            if breakdown and breakdown.get("peer_adjustment")
+            else None
+        )
+        current_pre = blend_skill(
+            user.seed_skill,
+            peer_value,
+            scores_full,
+            streak_value,
+            peer_adjustment=adj_value,
+            round_result=False,
+        )
+        for mid in meetup_ids:
+            row = raw.get(mid, {}).get(str(user_id), {})
+            ex_combined = player_attributes_service.combine_attribute_evidence(
+                {k: v for k, v in meetups_all.items() if k != mid},
+                {k: v for k, v in raw.items() if k != mid},
+            )
+            scores_ex = {
+                key: evidence["score"]
+                for key, evidence in player_attributes_service.effective_player_attributes(
+                    user, ex_combined.get(user_id, {})
+                ).items()
+                if evidence.get("score") is not None
+            }
+            scores_ex.update(player_attributes_service.pace_and_dribbling(user))
+            skill_ex = blend_skill(
+                user.seed_skill,
+                peer_value,
+                scores_ex,
+                streak_value,
+                peer_adjustment=adj_value,
+                round_result=False,
+            )
+            perf[mid] = {
+                "goals": row.get("sho", {}).get("count", 0),
+                "assists": row.get("pas", {}).get("count", 0),
+                "cleansheets": row.get("def", {}).get("count", 0),
+                "perf_effect": (
+                    round(current_pre - skill_ex, 2)
+                    if current_pre is not None and skill_ex is not None
+                    else None
+                ),
+            }
+    for item in items:
+        item.update(
+            perf.get(
+                item["meetup_id"],
+                {"goals": 0, "assists": 0, "cleansheets": 0, "perf_effect": None},
+            )
+        )
+
     stats = await get_user_statistics(db, user_id)
     return {
         "user": (await _enrich([user], stats["computed_scores"]))[0],
         "stats": stats,
         "history": history,
     }
+
+
+@router.get("/{user_id}/rating-breakdown")
+async def get_player_rating_breakdown(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """How the player's current computed rating is derived, plus each recent
+    meetup's influence on it. Admins see anyone; a member may view their own."""
+    if not getattr(request.state, "is_admin", False) and current_user.id != user_id:
+        raise HTTPException(status_code=403, detail="Admin only")
+    breakdown = await get_rating_breakdown(db, user_id)
+    if breakdown is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return breakdown
 
 
 @router.patch("/{user_id}")

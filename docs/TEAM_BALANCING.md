@@ -61,11 +61,15 @@ Rating is labeled disabled when computation is off. See [Rating settings](RATING
 | Pace (PAC), set by an admin or seeded by the roster import | 2% |
 | Dribbling (DRI), set by an admin | 2% |
 
-Base Rating supplies 80% of the score before peer review and absorbs the
-share of any unavailable attribute. The peer adjustment is then added
-separately at 25% of the weighted average of the review adjustments. With
-qualifying emoji reviews and no Base Rating, Miootz uses 3.0 as the baseline.
+Base Rating supplies the score before peer review; when both exist, the
+baseline blends them at 55:25, so the peer rating carries about 31% of the
+baseline. The peer adjustment is then added separately at 25% of the
+weighted average of the review adjustments. With qualifying emoji reviews
+and no Base Rating, Miootz uses 3.0 as the baseline.
 
+Each available attribute contributes `weight × (internal score − 3.0)`: a
+neutral 75 (internal 3.0) contributes zero, and unavailable attributes
+contribute nothing, so defaults never drag a Base Rating up or down.
 Adjusted Rating uses each attribute's internal 1–5 score. The app rounds
 its 50–100 display to a whole number after converting the score. Display
 rounding does not affect the blend. An admin override entered as a whole
@@ -74,7 +78,7 @@ of 90 contributes as 4.2 on the internal scale.
 
 For example, a player with a 3.0 Base Rating, 4.0 Shooting, default PAC
 and DRI, and unavailable PAS and DEF has a rating before votes of
-`3.0 × 0.94 + 4.0 × 0.06 = 3.06`. A weighted peer adjustment of +0.5
+`3.0 + 0.06 × (4.0 − 3.0) = 3.06`. A weighted peer adjustment of +0.5
 adds 0.125, yielding 3.185 before attendance decay and rounding.
 
 ### Peer ratings and attendance
@@ -125,16 +129,22 @@ its count of active goal records. Open-play goals exclude own goals, regulation
 penalties, and shootout kicks. A clean sheet means a player's team conceded no
 regulation goals.
 
-Each eligible match is weighted by the time from its meetup's scheduled end to
-the latest ended meetup in the requested period. SHO and DEF weights halve
-every **21 days**; PAS weights halve every **42 days**. The scheduled end
-defaults to two hours after kickoff.
+Each eligible meetup is weighted by the time from its scheduled end to the
+latest ended meetup in the requested period. SHO and DEF weights halve every
+**21 days**; PAS weights halve every **42 days**. The scheduled end defaults
+to two hours after kickoff. Only meetups with a non-zero result for the
+attribute contribute evidence: isolated blanks do not move the score. Three
+consecutive attended meetups with a zero result apply a growing penalty — 0.1
+per meetup beyond the third, capped at 0.4 — subtracted from the interpolated
+score (floored at 1.0). The rating breakdown explains each attribute's recent
+evidence, e.g. "2 goals last meetup, 8 total last 3 meetups" or "zero goals in
+last 4 meetups".
 
 | Attribute | Weighted rate | Minimum evidence | Rate anchors for 1, 3, and 5 |
 | --- | --- | --- | --- |
-| SHO | (open-play goals + 1.2) ÷ (appearances + 4) | 8 appearances across 3 meetups | 0, 0.30, 0.85 |
-| PAS | (player's credited assists + 3) ÷ (team open-play goals with a credited assist + 15) | 8 team open-play goals with a credited assist across 3 meetups, and at least 50% assist coverage | 0, 0.20, 0.45 |
-| DEF | (team clean sheets + 2) ÷ (appearances + 8) | 8 appearances across 3 meetups | 0, 0.25, 0.70 |
+| SHO | (weighted open-play goals + 1.2) ÷ (weighted meetups with goals + 4) | 8 open-play goals across 3 meetups with goals | 0, 0.30, 0.85 |
+| PAS | (weighted credited assists + 3) ÷ (weighted meetups with credited assists + 15) | 8 credited assists across 3 meetups with assists, and at least 50% assist coverage | 0, 0.20, 0.45 |
+| DEF | (weighted clean sheets + 2) ÷ (weighted meetups with clean sheets + 8) | 8 clean sheets across 3 meetups with clean sheets | 0, 0.25, 0.70 |
 
 The counts in each rate are weighted; the minimum-evidence checks use raw
 counts. Assist coverage is the share of the player's team open-play goals with
@@ -147,9 +157,9 @@ rounds the automatic score to one decimal place. The app displays attributes
 as whole numbers on a **50–100** scale using
 `round(50 + (internal score − 1) × 12.5)`. Base and Adjusted Rating are measured
 in stars. Rankings' **Ratings** view shows SHO, PAS,
-and DEF for the selected period and can sort by each. History shows goals,
-assists, and clean sheets for the meetup. The profile shows current attributes
-and automatic scores' supporting counts.
+and DEF for the selected period and can sort by each. History shows a compact
+G/A/C summary per meetup plus the effect of that meetup's stats on the current
+rating. The profile shows current attributes and automatic scores' supporting counts.
 
 On a player's admin edit page, admins can override all five attributes on the
 50–100 scale. An override replaces the automatic score across periods and in

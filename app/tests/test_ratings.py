@@ -221,7 +221,7 @@ async def test_emoji_reviews_count_explicit_neutral_and_apply_fixed_adjustment()
             ("tester", "expected", 3, 4.2),
             ("p1", "well", 3.5, 4.2),
             ("p2", "excellent", 4, 4.3),
-            ("p2", "poorly", 2, 4.1),
+            ("p2", "poorly", 2, 4.2),
         ):
             headers = {"Authorization": f"Bearer {token}"}
             response = await ac.post("/ratings/", headers=headers, json={**request, "review": review})
