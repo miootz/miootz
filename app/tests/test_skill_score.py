@@ -292,15 +292,14 @@ async def test_attributes_in_rankings_profile_and_admin_edit():
         assert rankings.json()["total"] == 20
         rows = rankings.json()["rows"]
         assert len(rows) == 3
-        assert [row["pas"] for row in rows] == sorted(
-            [row["pas"] for row in rows], reverse=True
-        )
+        pas_values = [row["pas"] for row in rows]
+        assert pas_values == sorted(pas_values, key=lambda v: v if v is not None else -1e9, reverse=True)
 
         profile = await client.get("/users/me/stats", headers=headers)
         assert profile.status_code == 200, profile.text
         attrs = profile.json()["attributes"]
-        assert attrs["sho"]["sample"] == 12
-        assert attrs["def"]["meetups"] == 3
+        assert attrs["sho"]["sample"] == 2
+        assert attrs["def"]["meetups"] == 2
         assert profile.json()["base_rating"] == 4.2
         assert attrs["pac"] == 2.5
         assert attrs["dri"] == 4.0

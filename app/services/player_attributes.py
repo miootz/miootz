@@ -153,45 +153,85 @@ def attribute_evidence_by_meetup(
     return evidence
 
 
+_ZERO_STREAK_THRESHOLD = 3
+_ZERO_PENALTY_STEP = 0.1
+_ZERO_PENALTY_CAP = 0.4
+_PRIORS = {"sho": (1.2, 4), "def": (2, 8), "pas": (3, 15)}
+_BANDS = {"sho": (0.30, 0.85), "def": (0.25, 0.70), "pas": (0.20, 0.45)}
+_UNITS = {"sho": "goal", "pas": "assist", "def": "clean sheet"}
+
+
+def _attribute_note(key: str, last: int, last3: int, streak: int, has_score: bool) -> str:
+    unit = _UNITS[key]
+    if not has_score:
+        return "insufficient evidence"
+    if last > 0:
+        plural = unit if last == 1 else unit + "s"
+        return f"{last} {plural} last meetup, {last3} total last 3 meetups"
+    if streak >= _ZERO_STREAK_THRESHOLD:
+        return f"zero {unit}s in last {streak} meetups"
+    return f"no {unit}s in last {streak} meetup{'s' if streak > 1 else ''}"
+
+
 def combine_attribute_evidence(meetups: dict[int, Meetup], evidence: dict[int, dict]) -> dict[int, dict]:
+    """Score attributes from non-zero match evidence; isolated blanks do not move
+    the score, but three consecutive zero meetups apply a growing penalty."""
     if not meetups:
         return {}
     as_of = max(meetup_end_time(meetup) for meetup in meetups.values())
+    chronological = sorted(meetups, key=lambda mid: meetup_end_time(meetups[mid]))
     result: dict[int, dict] = {}
-    weighted = defaultdict(Counter)
-    for meetup_id, players in evidence.items():
-        age_days = (as_of - meetup_end_time(meetups[meetup_id])).total_seconds() / 86400
-        weight = 0.5 ** (age_days / 21)
-        pass_weight = 0.5 ** (age_days / 42)
+    weighted: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    streaks: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    per_mid: dict[int, dict[str, dict[int, int]]] = defaultdict(lambda: defaultdict(dict))
+    for mid in chronological:
+        players = evidence.get(mid)
+        if not players:
+            continue
+        age_days = (as_of - meetup_end_time(meetups[mid])).total_seconds() / 86400
         for user_id, row in players.items():
             uid = int(user_id)
             attrs = result.setdefault(uid, empty_player_attributes())
-            weights = weighted[uid]
-            for key, unit_weight in (("sho", weight), ("pas", pass_weight), ("def", weight)):
-                evidence_row = row[key]
-                for field in ("sample", "count"):
-                    attrs[key][field] += evidence_row[field]
-                    weights[f"{key}_{field}"] += unit_weight * evidence_row[field]
-                attrs[key]["meetups"] += int(evidence_row["sample"] > 0)
+            for key in ("sho", "pas", "def"):
+                value = row[key]["count"]
+                per_mid[uid][key][mid] = value
+                if value > 0:
+                    streaks[uid][key] = 0
+                    weight = 0.5 ** (age_days / (42 if key == "pas" else 21))
+                    weighted[uid][key + "_num"] += weight * value
+                    weighted[uid][key + "_den"] += weight
+                    attrs[key]["sample"] += 1
+                    attrs[key]["count"] += value
+                    attrs[key]["meetups"] += 1
+                else:
+                    streaks[uid][key] += 1
             attrs["pas"]["total_goals"] += row["pas"]["total_goals"]
 
-    for user_id, attrs in result.items():
-        weights = weighted[user_id]
-        sho, pas, defence = attrs["sho"], attrs["pas"], attrs["def"]
-        if sho["sample"] >= 8 and sho["meetups"] >= 3:
-            sho["score"] = _score(
-                (weights["sho_count"] + 1.2) / (weights["sho_sample"] + 4), 0.30, 0.85
-            )
-        if defence["sample"] >= 8 and defence["meetups"] >= 3:
-            defence["score"] = _score(
-                (weights["def_count"] + 2) / (weights["def_sample"] + 8), 0.25, 0.70
-            )
-        if (
-            pas["sample"] >= 8
-            and pas["meetups"] >= 3
-            and 2 * pas["sample"] >= pas["total_goals"]
-        ):
-            pas["score"] = _score(
-                (weights["pas_count"] + 3) / (weights["pas_sample"] + 15), 0.20, 0.45
+    for uid, attrs in result.items():
+        for key in ("sho", "pas", "def"):
+            recent = sorted(
+                per_mid[uid][key].items(),
+                key=lambda kv: meetup_end_time(meetups[kv[0]]),
+                reverse=True,
+            )[:3]
+            last = recent[0][1] if recent else 0
+            last3 = sum(value for _, value in recent)
+            streak = streaks[uid][key]
+            if attrs[key]["count"] >= 8 and attrs[key]["meetups"] >= 3:
+                prior_num, prior_den = _PRIORS[key]
+                score = _score(
+                    (weighted[uid][key + "_num"] + prior_num)
+                    / (weighted[uid][key + "_den"] + prior_den),
+                    *_BANDS[key],
+                )
+                if streak >= _ZERO_STREAK_THRESHOLD:
+                    penalty = min(
+                        _ZERO_PENALTY_CAP,
+                        _ZERO_PENALTY_STEP * (streak - _ZERO_STREAK_THRESHOLD + 1),
+                    )
+                    score = max(1.0, score - penalty)
+                attrs[key]["score"] = round(score, 1)
+            attrs[key]["note"] = _attribute_note(
+                key, last, last3, streak, attrs[key]["score"] is not None
             )
     return result

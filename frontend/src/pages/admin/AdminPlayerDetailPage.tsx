@@ -386,6 +386,11 @@ export function AdminPlayerDetailPage() {
 										<span className="ml-2 text-xs text-ink-faint tabular-nums">
 											{Math.round(attr.weight * 100)}%
 										</span>
+										{attr.note && (
+											<span className="block text-xs font-normal text-ink-faint">
+												{attr.note}
+											</span>
+										)}
 									</dt>
 									<dd className="flex items-center gap-3 tabular-nums">
 										<span className="text-ink-dim">{toAttributeScale(attr.score)}</span>
@@ -662,7 +667,7 @@ export function AdminPlayerDetailPage() {
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Date</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Meetup</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Status</th>
-										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Score</th>
+										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Perf</th>
 										<th className="pb-2 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Rating</th>
 									</tr>
 								</thead>
@@ -689,16 +694,20 @@ export function AdminPlayerDetailPage() {
 													</span>
 												</td>
 												<td className="py-2.5 pr-4 text-ink-dim tabular-nums whitespace-nowrap">
-													{row.score_team != null &&
-														`T ${row.score_team}`}
-													{row.score_team != null &&
-														row.score_individual != null &&
-														" · "}
-													{row.score_individual != null &&
-														`I ${row.score_individual}`}
-													{row.score_team == null &&
-														row.score_individual == null &&
-														"—"}
+													<span title="Goals · assists · clean sheets at this meetup">
+														{row.goals}G · {row.assists}A · {row.cleansheets}C
+													</span>
+													{row.perf_effect != null && row.perf_effect !== 0 && (
+														<span
+															className="ml-2 text-xs"
+															title="Effect on current rating from this meetup's match stats"
+														>
+															<span className="sr-only">
+																Perf effect:{" "}
+															</span>
+															<SignedDelta value={row.perf_effect} />
+														</span>
+													)}
 												</td>
 												<td className="py-2.5 text-ink-dim tabular-nums">
 													{row.rating_avg != null
@@ -748,11 +757,18 @@ export function AdminPlayerDetailPage() {
 												{meta.label}
 											</span>
 											<span className="ml-auto text-xs text-ink-dim tabular-nums">
-												{row.score_team != null && `T ${row.score_team}`}
-												{row.score_team != null &&
-													row.score_individual != null &&
-													" · "}
-												{row.score_individual != null && `I ${row.score_individual}`}
+												{row.goals}G · {row.assists}A · {row.cleansheets}C
+												{row.perf_effect != null && row.perf_effect !== 0 && (
+													<span
+														className="ml-1.5"
+														title="Effect on current rating from this meetup's match stats"
+													>
+														<span className="sr-only">
+															Perf effect:{" "}
+														</span>
+														<SignedDelta value={row.perf_effect} />
+													</span>
+												)}
 												{row.rating_avg != null &&
 													` · ★ ${row.rating_avg.toFixed(1)}`}
 												{influenceFor(row) != null && (

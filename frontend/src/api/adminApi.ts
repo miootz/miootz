@@ -338,6 +338,10 @@ export interface PlayerHistoryRow {
   score_team: number | null;
   score_individual: number | null;
   rating_avg: number | null;
+  goals: number;
+  assists: number;
+  cleansheets: number;
+  perf_effect: number | null;
 }
 
 export interface PlayerHistory {
@@ -373,6 +377,7 @@ export interface RatingBreakdown {
     score: number;
     weight: number;
     delta: number;
+    note: string | null;
   }[];
   peer_adjustment: { value: number; delta: number } | null;
   miss_streak: number;

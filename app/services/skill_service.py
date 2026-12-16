@@ -411,10 +411,8 @@ async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
     )
     has_peer = peer is not None or adjustment is not None
     streak = _streak_over(locked_ids, confirmed_ids) if has_peer else 0
-    scores = {
-        key: evidence["score"]
-        for key, evidence in effective_player_attributes(user, attributes).items()
-    }
+    eff = effective_player_attributes(user, attributes)
+    scores = {key: evidence["score"] for key, evidence in eff.items()}
     scores.update(pace_and_dribbling(user))
     seed = anchor if adjustment is not None else user.seed_skill
     current = blend_skill(seed, peer, scores, streak, peer_adjustment=adjustment)
@@ -431,6 +429,7 @@ async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
             "score": scores[key],
             "weight": weight,
             "delta": round(weight * (scores[key] - _NEUTRAL_ATTRIBUTE), 2),
+            "note": eff.get(key, {}).get("note"),
         }
         for key, weight in _ATTRIBUTE_WEIGHTS.items()
         if scores.get(key) is not None
