@@ -378,6 +378,7 @@ export interface RatingBreakdown {
   miss_streak: number;
   miss_decay: number;
   peer_half_life_meetups: number;
+  peer_share: number;
   meetup_influence: Record<string, number>;
 }
 

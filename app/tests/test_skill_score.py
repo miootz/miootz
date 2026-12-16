@@ -171,8 +171,8 @@ async def test_peer_decay_counts_meetups_and_weights_averages_not_vote_counts():
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        ("everyone", [3.6, 4.1, None, 2.0, 3.7]),
-        ("teammates-only", [3.6, 4.1, None, 2.0, None]),
+        ("everyone", [3.6, 4.2, None, 2.0, 3.7]),
+        ("teammates-only", [3.6, 4.2, None, 2.0, None]),
         ("off", [3.0, 4.0, None, 2.0, None]),
     ],
 )
@@ -263,10 +263,10 @@ async def test_global_refresh_batches_reads_and_matches_individual_updates(mode,
         assert (await db.get(User, 3)).calculated_skill == 4.0
 
 
-def test_blend_keeps_missing_attribute_weight_on_baseline():
+def test_blend_adjusts_attributes_from_the_neutral_score():
     attributes = {"sho": 3.4, "pas": 2.7, "def": 3.4, "pac": 4.0, "dri": None}
-    assert blend_skill(3.4, 4.2, attributes) == 3.6
-    assert blend_skill(3.4, 4.2, attributes, miss_streak=3) == 3.4
+    assert blend_skill(3.4, 4.2, attributes) == 3.7
+    assert blend_skill(3.4, 4.2, attributes, miss_streak=3) == 3.5
     assert blend_skill(3.4, None, attributes, miss_streak=3) == 3.4
     assert blend_skill(0.0, None, {}) == 0.0
     assert blend_skill(None, None, attributes) is None

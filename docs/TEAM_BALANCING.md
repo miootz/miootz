@@ -61,11 +61,15 @@ Rating is labeled disabled when computation is off. See [Rating settings](RATING
 | Pace (PAC), set by an admin or seeded by the roster import | 2% |
 | Dribbling (DRI), set by an admin | 2% |
 
-Base Rating supplies 80% of the score before peer review and absorbs the
-share of any unavailable attribute. The peer adjustment is then added
-separately at 25% of the weighted average of the review adjustments. With
-qualifying emoji reviews and no Base Rating, Miootz uses 3.0 as the baseline.
+Base Rating supplies the score before peer review; when both exist, the
+baseline blends them at 55:25, so the peer rating carries about 31% of the
+baseline. The peer adjustment is then added separately at 25% of the
+weighted average of the review adjustments. With qualifying emoji reviews
+and no Base Rating, Miootz uses 3.0 as the baseline.
 
+Each available attribute contributes `weight × (internal score − 3.0)`: a
+neutral 75 (internal 3.0) contributes zero, and unavailable attributes
+contribute nothing, so defaults never drag a Base Rating up or down.
 Adjusted Rating uses each attribute's internal 1–5 score. The app rounds
 its 50–100 display to a whole number after converting the score. Display
 rounding does not affect the blend. An admin override entered as a whole
@@ -74,7 +78,7 @@ of 90 contributes as 4.2 on the internal scale.
 
 For example, a player with a 3.0 Base Rating, 4.0 Shooting, default PAC
 and DRI, and unavailable PAS and DEF has a rating before votes of
-`3.0 × 0.94 + 4.0 × 0.06 = 3.06`. A weighted peer adjustment of +0.5
+`3.0 + 0.06 × (4.0 − 3.0) = 3.06`. A weighted peer adjustment of +0.5
 adds 0.125, yielding 3.185 before attendance decay and rounding.
 
 ### Peer ratings and attendance

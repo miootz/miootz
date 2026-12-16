@@ -368,10 +368,15 @@ export function AdminPlayerDetailPage() {
 									<dt className="text-ink-dim">
 										Peer rating
 										<span className="ml-2 text-xs text-ink-faint tabular-nums">
-											half-life {breakdown.peer_half_life_meetups} meetups
+											weight {Math.round(breakdown.peer_share * 100)}% · half-life {breakdown.peer_half_life_meetups} meetups
 										</span>
 									</dt>
-									<dd><SkillRating score={breakdown.baseline.peer} /></dd>
+									<dd className="flex items-center gap-3 tabular-nums">
+										<SkillRating score={breakdown.baseline.peer} />
+										{breakdown.baseline.seed != null && (
+											<SignedDelta value={breakdown.baseline.value! - breakdown.baseline.seed} />
+										)}
+									</dd>
 								</div>
 							)}
 							{breakdown.attributes.map((attr) => (
@@ -383,7 +388,7 @@ export function AdminPlayerDetailPage() {
 										</span>
 									</dt>
 									<dd className="flex items-center gap-3 tabular-nums">
-										<span className="text-ink-dim">{attr.score.toFixed(1)}</span>
+										<span className="text-ink-dim">{toAttributeScale(attr.score)}</span>
 										<SignedDelta value={attr.delta} />
 									</dd>
 								</div>

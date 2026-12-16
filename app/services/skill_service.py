@@ -20,6 +20,11 @@ from app.services.rating_windows import meetup_end_time
 _MAX_MISS_DECAY = 1.0
 _PEER_HALF_LIFE_MEETUPS = 2
 _ATTRIBUTE_WEIGHTS = {"sho": 0.06, "pas": 0.05, "def": 0.05, "pac": 0.02, "dri": 0.02}
+# Attributes adjust from this neutral internal score (75 on the 50-100 scale),
+# so defaults contribute zero and never drag high or low ratings.
+_NEUTRAL_ATTRIBUTE = 3.0
+_SEED_BLEND_WEIGHT = 55
+_PEER_BLEND_WEIGHT = 25
 # A meetup whose peer weight decays below this cannot move the rating by a
 # visible 0.1, so it is "too old to influence" and gets no breakdown label.
 _PEER_INFLUENCE_MIN_WEIGHT = 0.05
@@ -185,18 +190,20 @@ def blend_skill(
     *,
     peer_adjustment: float | None = None,
 ) -> float | None:
-    """Blend the ratings that exist, with missing attribute weight left on the baseline."""
+    """Blend the ratings that exist; each attribute adjusts from the neutral 3.0."""
     baseline = seed if peer is None else peer
     if baseline is None:
         return None
     if seed is not None and peer is not None:
-        baseline = (55 * seed + 25 * peer) / 80
+        baseline = (
+            _SEED_BLEND_WEIGHT * seed + _PEER_BLEND_WEIGHT * peer
+        ) / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT)
 
     skill = baseline
     for key, weight in _ATTRIBUTE_WEIGHTS.items():
         score = attributes.get(key)
         if score is not None:
-            skill += weight * (score - baseline)
+            skill += weight * (score - _NEUTRAL_ATTRIBUTE)
     if peer_adjustment is not None:
         skill += 0.25 * peer_adjustment
     if peer is not None or peer_adjustment is not None:
@@ -414,17 +421,19 @@ async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
 
     baseline = seed if peer is None else peer
     if seed is not None and peer is not None:
-        baseline = (55 * seed + 25 * peer) / 80
+        baseline = (
+            _SEED_BLEND_WEIGHT * seed + _PEER_BLEND_WEIGHT * peer
+        ) / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT)
 
     attribute_rows = [
         {
             "key": key,
             "score": scores[key],
             "weight": weight,
-            "delta": round(weight * (scores[key] - baseline), 2),
+            "delta": round(weight * (scores[key] - _NEUTRAL_ATTRIBUTE), 2),
         }
         for key, weight in _ATTRIBUTE_WEIGHTS.items()
-        if baseline is not None and scores.get(key) is not None
+        if scores.get(key) is not None
     ]
 
     by_meetup: dict[int, set[int]] = defaultdict(set)
@@ -483,6 +492,7 @@ async def get_rating_breakdown(db: AsyncSession, user_id: int) -> dict | None:
             -min(_MAX_MISS_DECAY, max(0, streak - 1) * 0.1) if has_peer else 0.0
         ),
         "peer_half_life_meetups": _PEER_HALF_LIFE_MEETUPS,
+        "peer_share": _PEER_BLEND_WEIGHT / (_SEED_BLEND_WEIGHT + _PEER_BLEND_WEIGHT),
         "meetup_influence": {
             str(mid): delta for mid, delta in sorted(influence.items())
         },

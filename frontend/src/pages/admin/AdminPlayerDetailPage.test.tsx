@@ -105,7 +105,7 @@ describe("AdminPlayerDetailPage", () => {
       baseline: { seed: 3.5, peer: 4.4, value: 3.79 },
       attributes: [{ key: "sho", score: 4.2, weight: 0.06, delta: 0.02 }],
       peer_adjustment: null, miss_streak: 2, miss_decay: -0.1,
-      peer_half_life_meetups: 2,
+      peer_half_life_meetups: 2, peer_share: 0.3125,
       meetup_influence: { "7": 0.3 },
     });
     render(
@@ -115,7 +115,12 @@ describe("AdminPlayerDetailPage", () => {
     );
     expect(await screen.findByText("Rating breakdown")).toBeInTheDocument();
     expect(screen.getByText(/Peer rating/)).toBeInTheDocument();
+    expect(screen.getByText(/weight 31%/)).toBeInTheDocument();
+    // Peer effect on the blend: 3.79 - 3.5 seed.
+    expect(screen.getByText("+0.29")).toBeInTheDocument();
     expect(screen.getByText("+0.02")).toBeInTheDocument();
+    // Attributes display on the 50-100 scale: 4.2 internal -> 90.
+    expect(screen.getByText("90")).toBeInTheDocument();
     expect(screen.getByText(/Miss decay/)).toBeInTheDocument();
     // Meetup 7 moved the rating and is labelled on both desktop and mobile
     // rows; meetup 8 is too old to influence it and gets no label.
