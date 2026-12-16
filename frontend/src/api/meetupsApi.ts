@@ -124,6 +124,8 @@ export interface MeetupDetail extends MeetupListItem {
   my_weather_hero_unused?: number;
   /** True once an admin has granted Weather Hero for this meetup. */
   weather_hero_granted?: boolean;
+  /** True while the grant can still be undone (before the next meetup starts). */
+  weather_hero_undoable?: boolean;
 }
 
 export interface MeetupHistorySummary {
@@ -327,6 +329,17 @@ export async function grantWeatherHero(
 ): Promise<{ granted: number }> {
   const r = await apiFetch(`/meetups/${id}/awards/weather-hero`, {
     method: "POST",
+  });
+  if (!r.ok) throw new Error(await parseApiError(r));
+  return r.json();
+}
+
+/** Admin: undo this meetup's Weather Hero grants (re-grant to all later). */
+export async function undoWeatherHero(
+  id: number,
+): Promise<{ revoked: number }> {
+  const r = await apiFetch(`/meetups/${id}/awards/weather-hero`, {
+    method: "DELETE",
   });
   if (!r.ok) throw new Error(await parseApiError(r));
   return r.json();
