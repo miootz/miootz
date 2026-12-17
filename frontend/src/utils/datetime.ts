@@ -30,3 +30,15 @@ export function meetupStartToDatetimeLocalValue(iso: string): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+/** Countdown body "hh:mm:ss"; drops hh below an hour, mm below a minute. */
+export function formatCountdown(msRemaining: number): string {
+  const total = Math.max(0, Math.ceil(msRemaining / 1000));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  if (m > 0) return `${pad(m)}:${pad(s)}`;
+  return String(s);
+}

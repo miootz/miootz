@@ -32,7 +32,7 @@ import { useToast } from "../context/ToastContext";
 import { useAuth } from "../auth/useAuth";
 import { Link } from "react-router-dom";
 import { hapticError, hapticSuccess } from "../utils/haptics";
-import { parseMeetupStart } from "../utils/datetime";
+import { parseMeetupStart, formatCountdown } from "../utils/datetime";
 import { shareLink } from "../utils/share";
 import { UserPlus } from "lucide-react";
 import { MobileSheet } from "../components/MobileSheet";
@@ -261,12 +261,15 @@ function MeetupAttendanceActions({
 	onUpdated,
 	myWaitlistPosition,
 	myWeatherHeroUnused,
+	signupOpensAt,
 }: {
 	meetupId: string;
 	myAttendance: Meetup["myAttendance"];
 	onUpdated: () => void;
 	myWaitlistPosition?: number | null;
 	myWeatherHeroUnused?: number | null;
+	/** UTC ISO when template signups open; null/undefined = joinable now. */
+	signupOpensAt?: string | null;
 }) {
 	const { showToast } = useToast();
 	const [busy, setBusy] = useState(false);
@@ -277,6 +280,16 @@ function MeetupAttendanceActions({
 	const sid = Number.parseInt(meetupId, 10);
 
 	const status = opt !== undefined ? opt : myAttendance;
+
+	// Join stays disabled with a live countdown until the template announce time.
+	const opensMs = signupOpensAt ? parseMeetupStart(signupOpensAt).getTime() : NaN;
+	const [nowMs, setNowMs] = useState(() => Date.now());
+	const joinBlocked = Number.isFinite(opensMs) && nowMs < opensMs;
+	useEffect(() => {
+		if (!joinBlocked) return;
+		const iv = setInterval(() => setNowMs(Date.now()), 1000);
+		return () => clearInterval(iv);
+	}, [joinBlocked]);
 
 	useEffect(() => {
 		setOpt(undefined);
@@ -397,11 +410,15 @@ function MeetupAttendanceActions({
 					{(status == null || status === "cancelled") && (
 						<button
 							type="button"
-							disabled={busy}
+							disabled={busy || joinBlocked}
 							onClick={() => void runJoin()}
 							className="flex-1 min-w-[10rem] justify-center px-4 py-2.5 inline-flex items-center bg-ink text-board text-sm font-bold hover:bg-white/90 disabled:opacity-50 active:scale-[0.98]"
 						>
-							{status === "cancelled" ? "Join again" : "Join meetup"}
+							{joinBlocked
+								? `Join in ${formatCountdown(opensMs - nowMs)}`
+								: status === "cancelled"
+									? "Join again"
+									: "Join meetup"}
 						</button>
 					)}
 					{status === "waitlisted" && (myWeatherHeroUnused ?? 0) > 0 && (
@@ -562,6 +579,8 @@ export const MeetupDetails: React.FC<MeetupDetailsProps> = ({
 						myAttendance={meetup.myAttendance}
 						myWaitlistPosition={meetup.myWaitlistPosition}
 						myWeatherHeroUnused={meetup.myWeatherHeroUnused}
+						// Admins may join at any time (backend exempts them too).
+						signupOpensAt={me?.is_admin === true ? null : meetup.signupOpensAt}
 						onUpdated={onRosterUpdated}
 					/>
 				)}
