@@ -42,7 +42,12 @@ for _ in {1..60}; do
   sleep 2
 done
 if ! "$healthy"; then
-  echo 'Health check failed; inspect the running containers before retrying.' >&2
+  echo 'Health check failed; dumping container state:' >&2
+  "${compose[@]}" ps -a </dev/null || true
+  for svc in $("${compose[@]}" ps --services </dev/null 2>/dev/null); do
+    echo "--- logs: $svc ---" >&2
+    "${compose[@]}" logs --tail 40 "$svc" </dev/null 2>&1 || true
+  done
   exit 1
 fi
 ln -sfn "$release" "$base/current"
