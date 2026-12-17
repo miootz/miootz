@@ -33,6 +33,9 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
         )).fetchall()
         table_sql = next(sql for kind, sql in objects if kind == "table")
         if "AUTOINCREMENT" not in table_sql.upper():
+            # A previous run may have crashed between CREATE and RENAME,
+            # leaving the staging table behind — drop it so startup can retry.
+            await conn.exec_driver_sql("DROP TABLE IF EXISTS chat_messages_new")
             await conn.exec_driver_sql("""
                 CREATE TABLE chat_messages_new (
                     id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -188,6 +191,7 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
     # ── Remove email from users; replace with display_name ──────────────
     # SQLite < 3.35 can't DROP COLUMN, so recreate the table.
     if await has_column("users", "email"):
+        await conn.execute(text("DROP TABLE IF EXISTS users_new"))
         await conn.execute(
             text(
                 """
@@ -249,6 +253,7 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
     if await has_column("invite_tokens", "email") and not await has_column(
         "invite_tokens", "first_name"
     ):
+        await conn.execute(text("DROP TABLE IF EXISTS invite_tokens_new"))
         await conn.execute(
             text(
                 """
@@ -334,6 +339,7 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             )
         else:
             # Recreate table without skill_level (same pattern as email removal)
+            await conn.execute(text("DROP TABLE IF EXISTS users_new"))
             await conn.execute(
                 text(
                     """
@@ -444,6 +450,7 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             # pocket_id_sub is already UNIQUE and backfilled above.
         else:
             # SQLite < 3.35: recreate table
+            await conn.execute(text("DROP TABLE IF EXISTS users_new"))
             await conn.execute(
                 text(
                     """
