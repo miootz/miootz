@@ -41,33 +41,57 @@ def _base_url() -> str:
     return settings.POCKET_ID_INTERNAL_URL.rstrip("/")
 
 
+async def _resolve_live_members_group_id(client: httpx.AsyncClient) -> str | None:
+    """Look up the members group id live from Pocket ID."""
+    groups = await client.get(
+        f"{_base_url()}/api/user-groups",
+        headers=_headers(),
+        params={"search": "members"},
+    )
+    groups.raise_for_status()
+    return next(
+        (g["id"] for g in groups.json().get("data", []) if g.get("name") == "members"),
+        None,
+    )
+
+
+async def _post_signup_token(
+    client: httpx.AsyncClient, url: str, group_id: str
+) -> dict[str, Any] | None:
+    """POST a signup token; return it only if Pocket ID actually assigned the group."""
+    body = {"ttl": "168h", "usageLimit": 1, "userGroupIds": [group_id]}
+    r = await client.post(url, headers=_headers(), json=body)
+    r.raise_for_status()
+    invite = r.json()
+    assigned_groups = {group["id"] for group in invite.get("userGroups", [])}
+    if not invite.get("token") or group_id not in assigned_groups:
+        return None
+    return invite
+
+
 async def create_signup_token() -> dict[str, Any] | None:
-    """Create a seven-day, single-use invite with the configured members group."""
+    """Create a seven-day, single-use invite with the configured members group.
+
+    A configured POCKET_ID_MEMBERS_GROUP_ID can drift from reality (stale
+    UUID after a Pocket ID data reset). If Pocket ID doesn't assign the
+    configured group, retry once with the live members group instead of
+    failing the invite.
+    """
     url = f"{_base_url()}/api/signup-tokens"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            group_id = settings.POCKET_ID_MEMBERS_GROUP_ID
-            if not group_id:
-                groups = await client.get(
-                    f"{_base_url()}/api/user-groups",
-                    headers=_headers(),
-                    params={"search": "members"},
-                )
-                groups.raise_for_status()
-                group_id = next((
-                    group["id"] for group in groups.json()["data"] if group["name"] == "members"
-                ), None)
-            if not group_id:
-                logger.error("Pocket ID has no members group for signup invites")
-                return None
-            body = {"ttl": "168h", "usageLimit": 1, "userGroupIds": [group_id]}
-            r = await client.post(url, headers=_headers(), json=body)
-            r.raise_for_status()
-            invite = r.json()
-            assigned_groups = {group["id"] for group in invite.get("userGroups", [])}
-            if not invite.get("token") or group_id not in assigned_groups:
+            configured = getattr(settings, "POCKET_ID_MEMBERS_GROUP_ID", None)
+            invite = (
+                await _post_signup_token(client, url, configured) if configured else None
+            )
+            if invite is None:
+                live_group_id = await _resolve_live_members_group_id(client)
+                if not live_group_id:
+                    logger.error("Pocket ID has no members group for signup invites")
+                    return None
+                invite = await _post_signup_token(client, url, live_group_id)
+            if invite is None:
                 logger.error("Pocket ID did not return a signup invite with the required group")
-                return None
             return invite
     except Exception as e:
         logger.error("Failed to create signup token: %s", e)

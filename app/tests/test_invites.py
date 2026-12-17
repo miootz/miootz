@@ -10,6 +10,7 @@ from app.core.database import Base, engine, async_session
 from app.core.timeutil import utcnow
 from app.models.invite import InviteToken
 from app.models.user import User
+from app.services.pocket_id_client import create_signup_token
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -268,6 +269,58 @@ async def test_invite_status_pending_redeemed_unknown(monkeypatch):
         state["usageCount"] = None
         r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
         assert r.json()["status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_create_signup_token_falls_back_to_live_group(monkeypatch):
+    """A stale configured group id must not kill invites — retry with the live members group."""
+    calls = []
+
+    async def _fake_post(client, url, group_id):
+        calls.append(group_id)
+        # Only the live group is actually assigned by Pocket ID.
+        return (
+            {"token": "tok-live", "userGroups": [{"id": "live-gid"}]}
+            if group_id == "live-gid"
+            else None
+        )
+
+    async def _fake_resolve(client):
+        return "live-gid"
+
+    monkeypatch.setattr("app.services.pocket_id_client._post_signup_token", _fake_post)
+    monkeypatch.setattr(
+        "app.services.pocket_id_client._resolve_live_members_group_id", _fake_resolve
+    )
+    monkeypatch.setattr(
+        "app.core.config.settings.POCKET_ID_MEMBERS_GROUP_ID", "stale-gid"
+    )
+
+    result = await create_signup_token()
+    assert result == {"token": "tok-live", "userGroups": [{"id": "live-gid"}]}
+    assert calls == ["stale-gid", "live-gid"]
+
+
+@pytest.mark.asyncio
+async def test_create_signup_token_without_configured_group_uses_live_lookup(monkeypatch):
+    calls = []
+
+    async def _fake_post(client, url, group_id):
+        calls.append(group_id)
+        return {"token": "tok-live", "userGroups": [{"id": group_id}]}
+
+    async def _fake_resolve(client):
+        return "live-gid"
+
+    monkeypatch.setattr("app.services.pocket_id_client._post_signup_token", _fake_post)
+    monkeypatch.setattr(
+        "app.services.pocket_id_client._resolve_live_members_group_id", _fake_resolve
+    )
+    monkeypatch.setattr("app.core.config.settings.POCKET_ID_MEMBERS_GROUP_ID", "")
+
+    result = await create_signup_token()
+    assert result["token"] == "tok-live"
+    assert calls == ["live-gid"]
 
 
 @pytest.mark.asyncio
