@@ -16,10 +16,12 @@ import {
 	adminDeleteUser,
 	adminGenerateInvite,
 	adminGetPlayerHistory,
+	adminGetRatingBreakdown,
 	adminUpdateUser,
 	type AdminUserUpdate,
 	type PlayerHistory,
 	type PlayerHistoryRow,
+	type RatingBreakdown,
 } from "../../api/adminApi";
 import { AdminBreadcrumb } from "../../components/admin/AdminBreadcrumb";
 import { PaginationControls } from "../../components/PaginationControls";
@@ -34,6 +36,14 @@ import { ToggleSwitch } from "../../components/ToggleSwitch";
 const HISTORY_PAGE_SIZE = 25;
 
 const SPECIALTIES = ["ATT", "MID", "DEF", "GK"] as const;
+
+const ATTRIBUTE_LABELS: Record<string, string> = {
+	sho: "Shooting (SHO)",
+	pas: "Passing (PAS)",
+	def: "Defending (DEF)",
+	pac: "Pace (PAC)",
+	dri: "Dribbling (DRI)",
+};
 
 const ATTRIBUTE_FIELDS = [
 	{ key: "sho_override", code: "sho", label: "Shooting (SHO)", placeholder: "Automatic" },
@@ -78,6 +88,16 @@ function StatBlock({ label, value }: { label: string; value: ReactNode }) {
 	);
 }
 
+function SignedDelta({ value, digits = 2 }: { value: number; digits?: number }) {
+	return (
+		<span
+			className={`font-bold tabular-nums ${value > 0 ? "text-team-a" : "text-live"}`}
+		>
+			{value > 0 ? `+${value.toFixed(digits)}` : value.toFixed(digits)}
+		</span>
+	);
+}
+
 export function AdminPlayerDetailPage() {
 	const { showToast } = useToast();
 	const navigate = useNavigate();
@@ -85,6 +105,7 @@ export function AdminPlayerDetailPage() {
 	const id = userId ? parseInt(userId, 10) : NaN;
 
 	const [data, setData] = useState<PlayerHistory | null>(null);
+	const [breakdown, setBreakdown] = useState<RatingBreakdown | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [notFound, setNotFound] = useState(false);
 	const [historyPage, setHistoryPage] = useState(1);
@@ -143,11 +164,19 @@ export function AdminPlayerDetailPage() {
 		[id],
 	);
 
+	const loadBreakdown = useCallback(() => {
+		if (Number.isNaN(id)) return;
+		void adminGetRatingBreakdown(id)
+			.then(setBreakdown)
+			.catch(() => setBreakdown(null));
+	}, [id]);
+
 	useEffect(() => {
 		setLoading(true);
 		setHistoryPage(1);
 		void load(1);
-	}, [load]);
+		void loadBreakdown();
+	}, [load, loadBreakdown]);
 
 	async function saveProfile() {
 		setSaving(true);
@@ -169,6 +198,7 @@ export function AdminPlayerDetailPage() {
 			await adminUpdateUser(id, body);
 			showToast("Player updated.", "success");
 			await load(historyPage);
+			loadBreakdown();
 		} catch (err) {
 			showToast(err instanceof Error ? err.message : "Update failed", "error");
 		} finally {
@@ -265,6 +295,12 @@ export function AdminPlayerDetailPage() {
 	const stats = data.stats;
 	const history = data.history;
 	const historyItems = history.items;
+	// Per-meetup effect on the current rating; undefined when the meetup is
+	// too old or inert to influence it (backend omits those).
+	const influenceFor = (row: PlayerHistoryRow) =>
+		breakdown?.computed_scores
+			? breakdown.meetup_influence[String(row.meetup_id)]
+			: undefined;
 
 	return (
 		<div className="p-2 sm:p-4 max-w-4xl mx-auto space-y-6">
@@ -321,6 +357,81 @@ export function AdminPlayerDetailPage() {
 					/>
 				</div>
 			</section>
+
+			{/* Rating breakdown */}
+			{breakdown?.computed_scores && (
+				<details className="space-y-3">
+					<summary className="cursor-pointer text-base sm:text-lg font-semibold text-ink">
+						Rating breakdown
+					</summary>
+					<div className="border border-line bg-panel px-4 sm:px-6">
+						<dl className="divide-y divide-line text-sm">
+							<div className="flex items-center justify-between gap-3 py-2.5">
+								<dt className="text-ink-dim">Base rating</dt>
+								<dd><SkillRating score={breakdown.baseline.seed} /></dd>
+							</div>
+							{breakdown.baseline.peer != null && (
+								<div className="flex items-center justify-between gap-3 py-2.5">
+									<dt className="text-ink-dim">
+										Peer rating
+										<span className="ml-2 text-xs text-ink-faint tabular-nums">
+											weight {Math.round(breakdown.peer_share * 100)}% · half-life {breakdown.peer_half_life_meetups} meetups
+										</span>
+									</dt>
+									<dd className="flex items-center gap-3 tabular-nums">
+										<SkillRating score={breakdown.baseline.peer} />
+										{breakdown.baseline.seed != null && (
+											<SignedDelta value={breakdown.baseline.value! - breakdown.baseline.seed} />
+										)}
+									</dd>
+								</div>
+							)}
+							{breakdown.attributes.map((attr) => (
+								<div key={attr.key} className="flex items-center justify-between gap-3 py-2.5">
+									<dt className={`font-medium ${ATTRIBUTE_COLOR[attr.key]}`}>
+										{ATTRIBUTE_LABELS[attr.key]}
+										<span className="ml-2 text-xs text-ink-faint tabular-nums">
+											{Math.round(attr.weight * 100)}%
+										</span>
+										{attr.note && (
+											<span className="block text-xs font-normal text-ink-faint">
+												{attr.note}
+											</span>
+										)}
+									</dt>
+									<dd className="flex items-center gap-3 tabular-nums">
+										<span className="text-ink-dim">
+											{attr.score != null ? toAttributeScale(attr.score) : "—"}
+										</span>
+										<SignedDelta value={attr.delta} />
+									</dd>
+								</div>
+							))}
+							{breakdown.peer_adjustment && (
+								<div className="flex items-center justify-between gap-3 py-2.5">
+									<dt className="text-ink-dim">Peer reviews</dt>
+									<dd><SignedDelta value={breakdown.peer_adjustment.delta} /></dd>
+								</div>
+							)}
+							{breakdown.miss_decay < 0 && (
+								<div className="flex items-center justify-between gap-3 py-2.5">
+									<dt className="text-ink-dim">
+										Miss decay
+										<span className="ml-2 text-xs text-ink-faint tabular-nums">
+											{breakdown.miss_streak} missed
+										</span>
+									</dt>
+									<dd><SignedDelta value={breakdown.miss_decay} digits={1} /></dd>
+								</div>
+							)}
+							<div className="flex items-center justify-between gap-3 py-2.5">
+								<dt className="font-semibold text-ink">Current rating</dt>
+								<dd><SkillRating score={breakdown.calculated_skill} className="text-base" /></dd>
+							</div>
+						</dl>
+					</div>
+				</details>
+			)}
 
 			{/* Profile */}
 			<form onSubmit={(event) => { event.preventDefault(); void saveProfile(); }} className="border border-line bg-panel p-4 sm:p-6 space-y-4">
@@ -565,7 +676,7 @@ export function AdminPlayerDetailPage() {
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Date</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Meetup</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Status</th>
-										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Score</th>
+										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Perf</th>
 										<th className="pb-2 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Rating</th>
 									</tr>
 								</thead>
@@ -592,21 +703,39 @@ export function AdminPlayerDetailPage() {
 													</span>
 												</td>
 												<td className="py-2.5 pr-4 text-ink-dim tabular-nums whitespace-nowrap">
-													{row.score_team != null &&
-														`T ${row.score_team}`}
-													{row.score_team != null &&
-														row.score_individual != null &&
-														" · "}
-													{row.score_individual != null &&
-														`I ${row.score_individual}`}
-													{row.score_team == null &&
-														row.score_individual == null &&
-														"—"}
+													<span title="Goals · assists · clean sheets at this meetup">
+														{row.goals}G · {row.assists}A · {row.cleansheets}C
+													</span>
+													{row.perf_effect != null && (
+														<span
+															className="ml-2 text-xs"
+															title="Effect on current rating from this meetup's match stats"
+														>
+															<span className="sr-only">
+																Perf effect:{" "}
+															</span>
+															<SignedDelta value={row.perf_effect} />
+														</span>
+													)}
 												</td>
 												<td className="py-2.5 text-ink-dim tabular-nums">
 													{row.rating_avg != null
 														? row.rating_avg.toFixed(1)
 														: "—"}
+													{influenceFor(row) != null && (
+														<span
+															className="ml-2 text-xs"
+															title="Effect on current rating"
+														>
+															<span className="sr-only">
+																Rating effect:{" "}
+															</span>
+															<SignedDelta
+																value={influenceFor(row)!}
+																digits={1}
+															/>
+														</span>
+													)}
 												</td>
 											</tr>
 										);
@@ -637,13 +766,34 @@ export function AdminPlayerDetailPage() {
 												{meta.label}
 											</span>
 											<span className="ml-auto text-xs text-ink-dim tabular-nums">
-												{row.score_team != null && `T ${row.score_team}`}
-												{row.score_team != null &&
-													row.score_individual != null &&
-													" · "}
-												{row.score_individual != null && `I ${row.score_individual}`}
+												{row.goals}G · {row.assists}A · {row.cleansheets}C
+												{row.perf_effect != null && (
+													<span
+														className="ml-1.5"
+														title="Effect on current rating from this meetup's match stats"
+													>
+														<span className="sr-only">
+															Perf effect:{" "}
+														</span>
+														<SignedDelta value={row.perf_effect} />
+													</span>
+												)}
 												{row.rating_avg != null &&
 													` · ★ ${row.rating_avg.toFixed(1)}`}
+												{influenceFor(row) != null && (
+													<span
+														className="ml-1.5"
+														title="Effect on current rating"
+													>
+														<span className="sr-only">
+															Rating effect:{" "}
+														</span>
+														<SignedDelta
+															value={influenceFor(row)!}
+															digits={1}
+														/>
+													</span>
+												)}
 											</span>
 										</div>
 									</div>

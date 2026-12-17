@@ -339,6 +339,10 @@ export interface PlayerHistoryRow {
   score_team: number | null;
   score_individual: number | null;
   rating_avg: number | null;
+  goals: number;
+  assists: number;
+  cleansheets: number;
+  perf_effect: number | null;
 }
 
 export interface PlayerHistory {
@@ -362,6 +366,32 @@ export async function adminGetPlayerHistory(
   if (options?.offset != null) p.set('offset', String(options.offset));
   const qs = p.toString();
   const r = await apiFetch(`/users/${userId}/history${qs ? `?${qs}` : ''}`);
+  return jsonOrThrow(r);
+}
+
+export interface RatingBreakdown {
+  computed_scores: boolean;
+  calculated_skill: number | null;
+  baseline: { seed: number | null; peer: number | null; value: number | null };
+  attributes: {
+    key: "sho" | "pas" | "def" | "pac" | "dri";
+    score: number | null;
+    weight: number;
+    delta: number;
+    note: string | null;
+  }[];
+  peer_adjustment: { value: number; delta: number } | null;
+  miss_streak: number;
+  miss_decay: number;
+  peer_half_life_meetups: number;
+  peer_share: number;
+  meetup_influence: Record<string, number>;
+}
+
+export async function adminGetRatingBreakdown(
+  userId: number
+): Promise<RatingBreakdown> {
+  const r = await apiFetch(`/users/${userId}/rating-breakdown`);
   return jsonOrThrow(r);
 }
 

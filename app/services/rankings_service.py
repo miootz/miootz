@@ -533,7 +533,7 @@ def descending_score(value: int | float | None) -> float:
 def _sort_rows(rows: list[dict], sort: str, order: str) -> list[dict]:
     direction = -1 if order == "desc" else 1
     rows.sort(key=lambda r: (
-        direction * r[sort],
+        direction * (r[sort] if r[sort] is not None else -1e9),
         descending_score(r["rating"]),
         r["user"]["display_name"].casefold(),
         r["user"]["id"],
