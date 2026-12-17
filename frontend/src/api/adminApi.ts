@@ -273,6 +273,7 @@ export async function adminCreateUser(body: {
 }
 
 export async function adminGenerateInvite(userId: number): Promise<{
+  token: string;
   invite_link: string;
   expires_at: string;
 }> {

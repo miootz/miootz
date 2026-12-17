@@ -122,9 +122,16 @@ export function AdminPlayerDetailPage() {
 	// Invite
 	const [inviting, setInviting] = useState(false);
 	const [inviteResult, setInviteResult] = useState<{
+		token: string;
 		invite_link: string;
 		expires_at: string;
 	} | null>(null);
+
+	// Share the magic welcome link (polls invite status, auto sign-in after
+	// signup) instead of the raw Pocket ID link, which dead-ends after signup.
+	const welcomeLink = inviteResult
+		? `${window.location.origin}/welcome?t=${encodeURIComponent(inviteResult.token)}`
+		: "";
 
 	const load = useCallback(
 		async (page: number) => {
@@ -602,7 +609,7 @@ export function AdminPlayerDetailPage() {
 								<div className="flex flex-wrap items-center gap-3">
 									<input
 										readOnly
-										value={inviteResult.invite_link}
+										value={welcomeLink}
 										className="min-w-0 flex-1 border border-line bg-raised px-3 py-1.5 text-xs font-mono text-ink transition-colors"
 										onClick={(e) =>
 											(e.target as HTMLInputElement).select()
@@ -610,7 +617,7 @@ export function AdminPlayerDetailPage() {
 									/>
 									<button
 										type="button"
-										onClick={() => void shareInvite(inviteResult.invite_link)}
+										onClick={() => void shareInvite(welcomeLink)}
 										className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-medium text-ink-dim hover:bg-raised hover:text-ink transition-colors"
 									>
 										<Share className="h-3.5 w-3.5" aria-hidden />
@@ -618,7 +625,7 @@ export function AdminPlayerDetailPage() {
 									</button>
 									<button
 										type="button"
-										onClick={() => void copyLink(inviteResult.invite_link)}
+										onClick={() => void copyLink(welcomeLink)}
 										className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-medium text-ink-dim hover:bg-raised hover:text-ink transition-colors"
 									>
 										<Copy className="h-3.5 w-3.5" aria-hidden />
@@ -627,7 +634,7 @@ export function AdminPlayerDetailPage() {
 								</div>
 								<div className="flex items-center gap-3">
 									<QRCodeSVG
-										value={inviteResult.invite_link}
+										value={welcomeLink}
 										size={120}
 										level="M"
 									/>

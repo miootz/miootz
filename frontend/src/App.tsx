@@ -92,6 +92,9 @@ const MeetupReservationPage = lazyRoute('/meetup-reservation', () =>
 const PlusOneClaimPage = lazyRoute('/plus-one/:token', () =>
   import('./pages/PlusOneClaimPage').then(({ PlusOneClaimPage }) => ({ default: PlusOneClaimPage })),
 );
+const WelcomePage = lazyRoute('/welcome', () =>
+  import('./pages/WelcomePage').then(({ WelcomePage }) => ({ default: WelcomePage })),
+);
 const MeetupChatPage = lazyRoute('/meetups/:meetupId/chat', () => import("./pages/MeetupChatPage"));
 const ProfilePage = lazyRoute('/profile', () =>
   import('./pages/ProfilePage').then(({ ProfilePage }) => ({ default: ProfilePage })),
@@ -156,6 +159,7 @@ export default function App() {
         <Suspense fallback={<RoutePending />}>
           <Routes>
             <Route path="/plus-one/:token" element={<PlusOneClaimPage />} />
+            <Route path="/welcome" element={<WelcomePage />} />
             <Route path="/meetup-reservation" element={<MeetupReservationPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route element={<RequireAuth />}>

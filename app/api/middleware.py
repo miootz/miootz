@@ -241,7 +241,9 @@ async def _resolve_or_create_user(db: AsyncSession, claims: dict) -> User:
 #: Routes reachable without any authentication. Everything else is denied by
 #: default (401) unless a valid Pocket ID token resolves a user. Keep this
 #: list minimal — guest claim and signup hold routes validate their own tokens.
-_PUBLIC_EXACT_PATHS = frozenset({"/health", "/docs", "/openapi.json", "/redoc"})
+_PUBLIC_EXACT_PATHS = frozenset(
+    {"/health", "/docs", "/openapi.json", "/redoc", "/invites/status"}
+)
 _PUBLIC_PATH_PREFIXES = (
     "/meetups/plus-one/",  # guest claim preview — claim_token is the capability
 )
