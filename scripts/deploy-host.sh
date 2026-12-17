@@ -24,7 +24,9 @@ fi
 # The runner streams this script over SSH. Keep Compose from reading its stdin.
 "${compose[@]}" config -q </dev/null
 if [[ "$target" == demo ]]; then
-  "${compose[@]}" up -d --build --remove-orphans </dev/null
+  # Demo state is disposable; a full restart clears stale Docker DNS after crash loops.
+  "${compose[@]}" down --remove-orphans </dev/null || true
+  "${compose[@]}" up -d --build </dev/null
 else
   "${compose[@]}" up -d --build </dev/null
 fi
