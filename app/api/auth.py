@@ -123,6 +123,7 @@ async def create_challenge(
     challenge: bytes,
     user_id: int | None = None,
     session_id: int | None = None,
+    retry_passkey_id: int | None = None,
     link_hash: str | None = None,
     user_handle: bytes | None = None,
     legacy_verified: bool = False,
@@ -137,6 +138,7 @@ async def create_challenge(
             challenge=challenge,
             user_id=user_id,
             session_id=session_id,
+            retry_passkey_id=retry_passkey_id,
             link_hash=link_hash,
             user_handle=user_handle,
             legacy_verified=legacy_verified,
@@ -164,6 +166,7 @@ async def take_challenge(db: AsyncSession, raw: str, purpose: str) -> dict:
             AuthChallenge.challenge,
             AuthChallenge.user_id,
             AuthChallenge.session_id,
+            AuthChallenge.retry_passkey_id,
             AuthChallenge.link_hash,
             AuthChallenge.user_handle,
             AuthChallenge.legacy_verified,
@@ -450,6 +453,16 @@ async def login_options(request: Request, db: AsyncSession = Depends(get_db)):
         user = None
         session_id = None
         allowed = None
+    return await issue_login_options(db, allowed, user.id if user else None, session_id)
+
+
+async def issue_login_options(
+    db: AsyncSession,
+    allowed: list[PublicKeyCredentialDescriptor] | None,
+    user_id: int | None,
+    session_id: int | None,
+    retry_passkey_id: int | None = None,
+):
     rp_id, _ = relying_party()
     options = generate_authentication_options(
         rp_id=rp_id,
@@ -461,8 +474,9 @@ async def login_options(request: Request, db: AsyncSession = Depends(get_db)):
         db,
         purpose="login",
         challenge=options.challenge,
-        user_id=user.id if user else None,
+        user_id=user_id,
         session_id=session_id,
+        retry_passkey_id=retry_passkey_id,
     )
     return {
         "auth_origin": settings.WEBAUTHN_AUTH_ORIGIN or None,
@@ -515,9 +529,10 @@ async def login_verify(
     user_handle = (
         response_data.get("userHandle") if isinstance(response_data, dict) else None
     )
-    if (not user_handle and challenge["session_id"] is None) or (
-        user_handle and user_handle != user.webauthn_user_handle
-    ):
+    retry_id = challenge["retry_passkey_id"]
+    if retry_id is not None and (retry_id != passkey.id or challenge["user_id"] != user.id):
+        raise HTTPException(status_code=400, detail="Passkey sign-in failed.")
+    if user_handle not in (None, "", user.webauthn_user_handle):
         raise HTTPException(status_code=400, detail="Passkey sign-in failed.")
     rp_id, _ = relying_party()
     old_count = passkey.sign_count
@@ -578,6 +593,14 @@ async def login_verify(
         raise HTTPException(
             status_code=409, detail="Passkey changed. Please try again."
         )
+    # A discoverable assertion without a handle cannot start a session. Only
+    # after verifying its signature and advancing its counter can we identify
+    # the account for a new, single-use request restricted to this exact key.
+    if not user_handle and challenge["user_id"] is None:
+        retry = await issue_login_options(
+            db, [PublicKeyCredentialDescriptor(id=credential_id)], user_id, None, passkey_id
+        )
+        return {"ok": False, "retry": retry}
     _, token = await create_session(db, user_id)
     await db.commit()
     set_session_cookie(response, token)

@@ -67,6 +67,9 @@ class AuthChallenge(Base):
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
+    retry_passkey_id: Mapped[int | None] = mapped_column(
+        ForeignKey("auth_passkeys.id", ondelete="CASCADE"), nullable=True
+    )
     session_id: Mapped[int | None] = mapped_column(
         ForeignKey("auth_sessions.id", ondelete="CASCADE"), nullable=True
     )

@@ -999,6 +999,12 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} FLOAT"))
 
 
+    if await has_table("auth_challenges") and not await has_column("auth_challenges", "retry_passkey_id"):
+        await conn.execute(text(
+            "ALTER TABLE auth_challenges ADD COLUMN retry_passkey_id INTEGER "
+            "REFERENCES auth_passkeys(id) ON DELETE CASCADE"
+        ))
+
     if await has_table("auth_passkeys") and not await has_column("auth_passkeys", "aaguid"):
         await conn.execute(text("ALTER TABLE auth_passkeys ADD COLUMN aaguid VARCHAR(36)"))
 

@@ -464,3 +464,48 @@ async def test_imported_rp_cannot_silently_change_on_restart(monkeypatch):
         monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
         monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.test")
         await check_imported_rp(db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["success", "wrong_key", "wrong_handle", "invalid_signature"])
+async def test_missing_handle_requires_fresh_credential_bound_assertion(case):
+    user_id, token = await player_and_link()
+    key, second = Authenticator(), Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN, headers=HEADERS) as client:
+        await enroll(client, token, key)
+        if case == "wrong_key":
+            options = (await client.post("/auth/register/options", json={})).json()
+            added = await client.post("/auth/register/verify", json={
+                "challenge_id": options["challenge_id"],
+                "credential": second.registration(options["publicKey"]),
+            })
+            assert added.status_code == 200
+        await client.post("/auth/logout")
+        options = (await client.post("/auth/login/options", json={})).json()
+        credential = key.assertion(options["publicKey"])
+        credential["response"].pop("userHandle")
+        if case == "invalid_signature":
+            credential["response"]["signature"] = "AAAA"
+        first = {"challenge_id": options["challenge_id"], "credential": credential}
+        result = await client.post("/auth/login/verify", json=first)
+        assert "set-cookie" not in result.headers
+        assert (await client.get("/me")).status_code == 401
+        if case == "invalid_signature":
+            assert result.status_code == 400 and "retry" not in result.json()
+            return
+        assert result.json()["ok"] is False
+        retry = result.json()["retry"]
+        assert retry["publicKey"]["challenge"] != options["publicKey"]["challenge"]
+        assert [x["id"] for x in retry["publicKey"]["allowCredentials"]] == [credential["id"]]
+        assert (await client.post("/auth/login/verify", json=first)).status_code == 400
+        signed = (second if case == "wrong_key" else key).assertion(retry["publicKey"])
+        signed["response"]["userHandle"] = "wrong" if case == "wrong_handle" else None
+        payload = {"challenge_id": retry["challenge_id"], "credential": signed}
+        result = await client.post("/auth/login/verify", json=payload)
+        if case == "success":
+            assert result.json() == {"ok": True}
+            assert (await client.get("/me")).json()["user"]["id"] == user_id
+        else:
+            assert result.status_code == 400
+            assert (await client.get("/me")).status_code == 401
+        assert (await client.post("/auth/login/verify", json=payload)).status_code == 400

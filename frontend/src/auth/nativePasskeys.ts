@@ -159,13 +159,19 @@ export async function registerPasskey(token?: string, displayName?: string, migr
 
 export async function signInWithPasskey(): Promise<void> {
   await prepareWebAuthn();
-  const options = await request<CeremonyOptions>("/auth/login/options", "POST", {}, true);
+  let options = await request<CeremonyOptions>("/auth/login/options", "POST", {}, true);
   try {
-    const credential = await ceremony(options, false);
-    await request("/auth/login/verify", "POST", {
-      challenge_id: options.challenge_id,
-      credential,
-    }, true);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const credential = await ceremony(options, false);
+      const result = await request<{ ok: boolean; retry?: CeremonyOptions }>("/auth/login/verify", "POST", {
+        challenge_id: options.challenge_id,
+        credential,
+      }, true);
+      if (result.ok) return;
+      if (!result.retry) break;
+      options = result.retry;
+    }
+    throw new Error("Passkey sign-in failed. Try again.");
   } catch (error) {
     throw passkeyError(error);
   }
