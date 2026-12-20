@@ -80,6 +80,11 @@ server secrets, backups and recovery.
 
 ## Starting and recovering accounts
 
+Some passkey providers omit the account identifier on the first sign-in
+prompt. Miootz then asks once more for the same passkey. Approve both prompts
+only if you started the sign-in. The second request uses a fresh challenge
+restricted to that account and credential. No session starts until it succeeds.
+
 An admin creates a player in **Admin → Players**, then shares the invitation
 link privately. The player opens it and registers a passkey. Players can add
 another passkey from their profile. Invitations last seven days. Only the

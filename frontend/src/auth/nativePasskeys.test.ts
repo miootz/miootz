@@ -113,3 +113,20 @@ it("stops a blocked sign-in window without submitting a credential", async () =>
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   }
 });
+
+it.each([true, false])("limits account-bound sign-in to one retry (success %s)", async (success) => {
+  const options = { challenge_id: "first", publicKey: { challenge: "one" } };
+  const retry = { challenge_id: "second", publicKey: { challenge: "two", allowCredentials: [{ id: "key" }] } };
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(Response.json(options))
+    .mockResolvedValueOnce(Response.json({ ok: false, retry }))
+    .mockResolvedValueOnce(Response.json(success ? { ok: true } : { ok: false, retry }));
+  if (success) await signInWithPasskey();
+  else await expect(signInWithPasskey()).rejects.toThrow("Passkey sign-in failed");
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenLastCalledWith({ publicKey: retry.publicKey });
+  expect(apiFetch).toHaveBeenCalledTimes(3);
+  expect(apiFetch).toHaveBeenLastCalledWith("/auth/login/verify", expect.objectContaining({
+    body: JSON.stringify({ challenge_id: "second", credential }),
+  }));
+});
