@@ -18,7 +18,7 @@ from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
-from sqlalchemy import text
+from sqlalchemy import DateTime, bindparam, text
 from sqlalchemy.engine.url import make_url
 from webauthn.helpers import (
     bytes_to_base64url,
@@ -449,7 +449,7 @@ async def import_passkeys(source_path: str, source_rp_id: str, dry_run: bool) ->
                         VALUES
                           (:user_id, :credential_id, :public_key, 0, :name,
                            :device_type, :backed_up, :transports, :created_at, :aaguid)
-                    """),
+                        """).bindparams(bindparam("created_at", type_=DateTime())),
                         {
                             "user_id": item.user_id,
                             "credential_id": key.credential_id,

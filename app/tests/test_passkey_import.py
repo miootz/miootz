@@ -1,20 +1,25 @@
 """Offline Pocket ID passkey migration and replay protection."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 
 import cbor2
 import pytest
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from webauthn.helpers import bytes_to_base64url
 
 from app.api.main import app  # noqa: F401 — register model metadata
-from app.core.database import Base
+from app.core.database import Base, get_db
 
 
 SOURCE_SCHEMA = """
@@ -31,8 +36,9 @@ CREATE TABLE webauthn_credentials (
 """
 
 
-def cose_key():
-    public = ec.generate_private_key(ec.SECP256R1()).public_key().public_numbers()
+def cose_key(private_key=None):
+    private_key = private_key or ec.generate_private_key(ec.SECP256R1())
+    public = private_key.public_key().public_numbers()
     return cbor2.dumps(
         {
             1: 2,
@@ -196,12 +202,88 @@ def test_v1_dry_run_changes_no_database_or_sidecar_and_apply_migrates(tmp_path):
     )[0]
     assert key[:6] == (b"alice-credential", public_key, 0, "Phone", "multi_device", 1)
     assert json.loads(key[6]) == ["internal", "hybrid"]
-    assert key[7].startswith("2025-03-04 10:11:12")
+    assert key[7] == "2025-03-04 10:11:12.000000"
     assert key[8] == "01234567-89ab-cdef-0123-456789abcdef"
     assert len(read(target, "SELECT * FROM auth_passkey_imports")) == 2
     assert read(target, "SELECT DISTINCT source_rp_id FROM auth_passkey_imports") == [
         ("auth.example.test",)
     ]
+
+
+async def test_imported_whole_second_timestamp_can_sign_in(databases, monkeypatch):
+    from app.api import middleware
+    from app.core.config import settings
+
+    source, target, _ = databases
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    with sqlite3.connect(source) as db:
+        db.execute(
+            "UPDATE webauthn_credentials SET public_key = ? WHERE user_id = 'alice-id'",
+            (cose_key(private_key),),
+        )
+    result = invoke(source, target, "--apply")
+    assert result.returncode == 0, result.stderr
+
+    monkeypatch.setattr(settings, "AUTH_MODE", "native")
+    monkeypatch.setattr(settings, "PUBLIC_APP_URL", "https://app.example.test")
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.example.test")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.example.test")
+    test_engine = create_async_engine(f"sqlite+aiosqlite:///{target}")
+    sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+    monkeypatch.setattr(middleware, "async_session", sessions)
+
+    async def test_database():
+        async with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, test_database)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="https://app.example.test",
+            headers={"Origin": "https://app.example.test", "X-Miootz": "1"},
+        ) as client:
+            response = await client.post("/auth/login/options", json={})
+            assert response.status_code == 200, response.text
+            data = response.json()
+            client_data = json.dumps(
+                {
+                    "type": "webauthn.get",
+                    "challenge": data["publicKey"]["challenge"],
+                    "origin": "https://app.example.test",
+                }
+            ).encode()
+            auth_data = (
+                hashlib.sha256(b"auth.example.test").digest()
+                + b"\x05"
+                + struct.pack(">I", 1)
+            )
+            signature = private_key.sign(
+                auth_data + hashlib.sha256(client_data).digest(),
+                ec.ECDSA(hashes.SHA256()),
+            )
+            credential_id = bytes_to_base64url(b"alice-credential")
+            verified = await client.post(
+                "/auth/login/verify",
+                json={
+                    "challenge_id": data["challenge_id"],
+                    "credential": {
+                        "id": credential_id,
+                        "rawId": credential_id,
+                        "type": "public-key",
+                        "response": {
+                            "clientDataJSON": bytes_to_base64url(client_data),
+                            "authenticatorData": bytes_to_base64url(auth_data),
+                            "signature": bytes_to_base64url(signature),
+                            "userHandle": bytes_to_base64url(b"alice-id"),
+                        },
+                    },
+                },
+            )
+            assert verified.status_code == 200, verified.text
+            assert (await client.get("/me")).json()["user"]["id"] == 1
+    finally:
+        await test_engine.dispose()
 
 
 def test_repeated_apply_preserves_existing_changes_and_deleted_keys(databases):
@@ -350,10 +432,13 @@ def test_v1_migrations_roll_back_when_import_fails(tmp_path):
     assert "webauthn_user_handle" not in [
         r[1] for r in read(target, "PRAGMA table_info(users)")
     ]
-    assert read(
-        target,
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='auth_passkey_imports'",
-    ) == []
+    assert (
+        read(
+            target,
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='auth_passkey_imports'",
+        )
+        == []
+    )
 
 
 def test_changed_public_key_for_retired_credential_is_rejected(databases):
