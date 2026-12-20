@@ -127,17 +127,21 @@ export function AccountSettings() {
           <ul className="divide-y divide-line border border-line">
             {passkeys.map((key) => (
               <li key={key.id} className="flex flex-wrap items-center gap-2 p-3">
-                <KeyRound className="h-4 w-4 text-ink-dim" aria-hidden />
-                <span className="min-w-0 flex-1 text-sm">{key.name}</span>
-                <button type="button" disabled={busy} className={button} onClick={() => {
-                  const value = window.prompt("Passkey name", key.name);
-                  if (!value?.trim()) return;
-                  void run(async () => { await signInWithPasskey(); await renamePasskey(key.id, value.trim()); await load(); }, "Passkey renamed.");
-                }}>Rename</button>
-                <button type="button" disabled={busy || passkeys.length <= 1} className={button} aria-label={`Remove ${key.name}`} onClick={() => {
-                  if (!window.confirm(`Remove passkey “${key.name}”?`)) return;
-                  void run(async () => { await signInWithPasskey(); await removePasskey(key.id); await load(); }, "Passkey removed.");
-                }}><Trash2 className="h-4 w-4" aria-hidden /> Remove</button>
+                <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2">
+                  <KeyRound className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden />
+                  <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{key.name}</span>
+                </div>
+                <div className="flex min-w-0 flex-auto flex-wrap gap-2 sm:grow-0">
+                  <button type="button" disabled={busy} className={`${button} grow`} onClick={() => {
+                    const value = window.prompt("Passkey name", key.name);
+                    if (!value?.trim()) return;
+                    void run(async () => { await signInWithPasskey(); await renamePasskey(key.id, value.trim()); await load(); }, "Passkey renamed.");
+                  }}>Rename</button>
+                  <button type="button" disabled={busy || passkeys.length <= 1} className={`${button} grow`} aria-label={`Remove ${key.name}`} onClick={() => {
+                    if (!window.confirm(`Remove passkey “${key.name}”?`)) return;
+                    void run(async () => { await signInWithPasskey(); await removePasskey(key.id); await load(); }, "Passkey removed.");
+                  }}><Trash2 className="h-4 w-4" aria-hidden /> Remove</button>
+                </div>
               </li>
             ))}
           </ul>

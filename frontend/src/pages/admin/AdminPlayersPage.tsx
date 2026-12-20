@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
 	Check,
 	ChevronRight,
+	KeyRound,
 	Loader2,
 	Mail,
 	Plus,
@@ -261,7 +262,7 @@ export function AdminPlayersPage() {
 										key={user.id}
 										to={`/admin/players/${user.id}`}
 										className="group flex items-center gap-3 border border-line bg-panel p-4 transition-colors hover:bg-raised"
-										aria-label={`View ${displayName}`}
+										aria-label={`View ${displayName}${user.has_passkey ? ", Passkey registered" : ""}`}
 									>
 										<PlayerAvatarFace
 											name={displayName}
@@ -295,8 +296,8 @@ export function AdminPlayersPage() {
 													</span>
 												)}
 												{user.has_passkey ? (
-													<span className="inline-flex items-center bg-team-a/15 px-2 py-0.5 text-xs font-medium text-team-a">
-														Passkey registered
+													<span className="inline-flex text-team-a" title="Passkey registered">
+														<KeyRound className="h-4 w-4" aria-hidden />
 													</span>
 												) : (
 													<span className="inline-flex items-center bg-raised px-2 py-0.5 text-xs font-medium text-ink-dim">
