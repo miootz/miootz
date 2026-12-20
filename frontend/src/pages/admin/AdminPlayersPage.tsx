@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
 	Check,
 	ChevronRight,
+	KeyRound,
 	Loader2,
 	Mail,
 	Plus,
@@ -10,7 +11,6 @@ import {
 	Users,
 	XCircle,
 } from "lucide-react";
-import { RegisteredPasskeyIcon } from "../../components/admin/RegisteredPasskeyIcon";
 import { SKILL_SCALE_BLURB } from "../../components/OnboardingCard";
 import { StarRating } from "../../components/StarRating";
 import {
@@ -296,7 +296,9 @@ export function AdminPlayersPage() {
 													</span>
 												)}
 												{user.has_passkey ? (
-													<RegisteredPasskeyIcon />
+													<span className="inline-flex text-team-a" title="Passkey registered">
+														<KeyRound className="h-4 w-4" aria-hidden />
+													</span>
 												) : (
 													<span className="inline-flex items-center bg-raised px-2 py-0.5 text-xs font-medium text-ink-dim">
 														No passkey
