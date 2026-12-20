@@ -4,7 +4,7 @@ import { patchMyProfile, type MeResponse } from '../api/meApi';
 import { apiBase } from '../api/client';
 import { roomPath, roomStorageKey } from '../utils/demoRoom';
 import { startDemoActivity } from '../utils/demoActivity';
-import { cacheDelete, cacheGet, cachePut, clearCachedData } from '../offline/db';
+import { cacheGet, cachePut, clearCachedData } from '../offline/db';
 import { CACHE_PROFILE_ME } from '../offline/cacheKeys';
 import { consumeReturnPath } from './returnPath';
 import { AuthContext, type AuthState } from './auth-context';
@@ -159,7 +159,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let current = tokens;
       if (current && Date.now() >= current.expiresAt) current = await tryRefreshTokens(current);
       const data = await fetchMeWithAuth(current);
-      if (data) await prepareUserCache(data.user.id);
+      if (data) {
+        await prepareUserCache(data.user.id);
+      } else {
+        await clearCachedData().catch(() => {});
+        localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
+      }
       setMe(data);
     } catch (e) {
       const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME).catch(() => undefined);
@@ -303,10 +308,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           sessionStorage.removeItem(key);
           if (pending?.startsWith('/welcome#t=')) void navigate(pending, { replace: true });
         }
-        if (!data && stored) {
-          clearTokens();
-          setTokens(null);
-          await cacheDelete(CACHE_PROFILE_ME).catch(() => {});
+        if (!data) {
+          if (stored) {
+            clearTokens();
+            setTokens(null);
+          }
+          await clearCachedData().catch(() => {});
+          localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
         }
       } catch (e) {
         const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME).catch(() => undefined);
