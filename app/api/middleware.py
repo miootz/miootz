@@ -263,6 +263,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.state.migration_verified = False
         request.state.migration_admin = False
         path = request.url.path
+        if settings.WEBAUTHN_RP_ID and request.url.hostname == settings.WEBAUTHN_RP_ID:
+            if request.method == "GET" and path in {"/.well-known/webauthn", "/passkey"}:
+                return await call_next(request)
+            return JSONResponse({"detail": "Not found"}, status_code=404)
         if request.method == "OPTIONS":
             return await call_next(request)
         if settings.AUTH_MODE != "demo":

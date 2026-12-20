@@ -160,7 +160,9 @@ stacks, which share container names.
 
 Existing installations should follow the
 [Pocket ID transition and rollback procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id)
-before deploying v2.
+before deploying v2. To retain existing Pocket ID passkeys, use the
+[offline passkey import](docs/DEPLOYMENT.md#import-existing-pocket-id-passkeys)
+and keep their original authentication hostname.
 
 #### Stop, restart, and update
 

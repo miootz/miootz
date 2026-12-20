@@ -110,9 +110,20 @@ existing Pocket ID hostname, OIDC client, group configuration, API key and
 `ENCRYPTION_KEY` throughout enrollment. The v2 transition profile runs the
 existing Pocket ID v2.19.3 image.
 
+Choose how to move accounts. You can [import existing Pocket ID passkeys](#import-existing-pocket-id-passkeys)
+and keep their original relying-party ID (the hostname to which the passkeys
+are bound), or have players register new passkeys during the transition below.
+Changing the relying-party ID later means passkeys registered to the previous
+ID will no longer work under the new configuration. Plan recovery and test it
+before changing an existing native installation.
+
+### Enroll new passkeys during transition
+
 Set `AUTH_MODE=transition` explicitly in the existing production host
 `.env`. Keep `AUTH_DOMAIN`, the Pocket ID settings and its existing
 persistent data path. Set `PUBLIC_APP_URL` to the exact HTTPS app origin.
+Leave `WEBAUTHN_RP_ID` and `WEBAUTHN_AUTH_ORIGIN` unset: Pocket ID must
+continue to serve its own hostname during transition.
 The deploy workflow requires an explicit `AUTH_MODE` and starts the
 `transition` profile when selected. For source-based deployments use:
 
@@ -149,6 +160,147 @@ Preserve Pocket ID data and keys for the agreed retention period before
 removing them. In native mode, emergency recovery uses the local CLI described
 in [initial setup](../INITIAL_SETUP.md#starting-and-recovering-accounts).
 
+### Import existing Pocket ID passkeys
+
+Use this offline procedure to retain passkeys registered to Pocket ID's
+hostname. It requires the release containing `import-passkeys`, the original
+Pocket ID SQLite database and its exact relying-party ID. The importer matches
+active Pocket ID user IDs to active Miootz users already linked by Pocket ID
+ID; it does not match names. Unmatched and disabled users need another
+enrollment or recovery path. Review the dry-run report and resolve any
+conflicts before applying the import. Active invitation or recovery links can
+cause a conflict. Existing local administrators stay administrators; verified
+Pocket ID `admins` group members are promoted.
+
+1. Schedule downtime. From the existing deployment, stop the stack,
+   including Pocket ID:
+
+   ```sh
+   docker compose --project-name miootz --env-file .env -f docker-compose.yml --profile transition stop
+   ```
+
+   Keep both applications stopped during the import. Back up the entire
+   Miootz and Pocket ID data directories, including any SQLite `-wal` and
+   `-shm` files, their environment files and keys, and Traefik's ACME volume.
+   Verify that the backups can be restored. Do not copy only the Pocket ID
+   database file: committed changes can still be in its write-ahead log
+   (`-wal`) after shutdown.
+
+   With Python 3 and SQLite available on the host, replace the two paths below
+   with the actual stopped databases. This creates a fresh, protected Pocket
+   ID snapshot using SQLite's backup API, which includes committed WAL data.
+   It also checkpoints the Miootz target and refuses to continue if SQLite
+   reports a busy checkpoint or leaves a non-empty WAL or journal. Keep the
+   original full backups, including their sidecar files.
+
+   ```sh
+   export MIOOTZ_DB=/absolute/path/to/miootz.db
+   export POCKET_ID_LIVE_DB=/absolute/path/to/pocket-id-database.db
+   export MIGRATION_SNAPSHOT_DIR="$(mktemp -d "$HOME/miootz/production/pocket-id-import.XXXXXX")"
+   python3 - "$MIOOTZ_DB" "$POCKET_ID_LIVE_DB" "$MIGRATION_SNAPSHOT_DIR/pocket-id.db" <<'PY'
+   from pathlib import Path
+   import sqlite3
+   import sys
+
+   target = Path(sys.argv[1]).resolve(strict=True)
+   source = Path(sys.argv[2]).resolve(strict=True)
+   snapshot = Path(sys.argv[3])
+   if target == source:
+       raise SystemExit('Miootz and Pocket ID databases must be different files.')
+   snapshot.touch(mode=0o600, exist_ok=False)
+   with sqlite3.connect(source.as_uri() + '?mode=ro', uri=True) as original:
+       with sqlite3.connect(snapshot) as copy:
+           original.backup(copy)
+   with sqlite3.connect(target.as_uri() + '?mode=rw', uri=True) as database:
+       busy, _, _ = database.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+       if busy:
+           raise SystemExit('Miootz checkpoint is busy; stop and investigate.')
+   for suffix in ('-wal', '-journal'):
+       sidecar = Path(str(target) + suffix)
+       if sidecar.exists() and sidecar.stat().st_size:
+           raise SystemExit(f'Non-empty Miootz sidecar: {sidecar}; stop and investigate.')
+   PY
+   ```
+
+   If any command fails, stop and investigate before continuing. Do not delete
+   database sidecars to make the check pass.
+
+2. From a checkout of the new release, use the existing production `.env` and
+   persistent data directory. The Compose file's service `env_file: .env`
+   must resolve to that production file. For a release checkout without an
+   `.env` file, create and verify the link before continuing:
+
+   ```sh
+   ln -s "$HOME/miootz/production/.env" .env
+   readlink .env
+   ```
+
+   Set `MIOOTZ_DATA_DIR` to
+   the existing persistent directory, not a new empty directory:
+
+   ```sh
+   export MIOOTZ_DATA_DIR="$HOME/miootz/production/data"
+   ```
+
+   Edit the production `.env` for native mode. Replace these examples with
+   your actual origins. `WEBAUTHN_RP_ID` must equal the old Pocket ID
+   relying-party ID, and `WEBAUTHN_AUTH_ORIGIN` must be its exact HTTPS
+   origin, without a trailing slash. Add the auth hostname to trusted hosts:
+
+   ```dotenv
+   AUTH_MODE=native
+   PUBLIC_APP_URL=https://app.example.com
+   WEBAUTHN_RP_ID=auth.example.com
+   WEBAUTHN_AUTH_ORIGIN=https://auth.example.com
+   TRUSTED_HOSTS=app.example.com,api.example.com,auth.example.com
+   ```
+
+   Point the auth hostname at this server and ensure Traefik can obtain its
+   certificate. For local development, include `:8443` in both HTTPS origins
+   and add the auth hostname to local DNS and the TLS certificate; the
+   relying-party ID itself has no port. Never set `WEBAUTHN_RP_ID` while
+   `AUTH_MODE=transition` or run Pocket ID on that host at the same time.
+
+3. Build the new API image without starting the services. These examples
+   mount the snapshot directory read-only and use the persistent destination
+   data directory configured above. Mounting the directory also lets the
+   importer inspect any SQLite sidecars next to the snapshot:
+
+   ```sh
+   docker compose --project-name miootz --env-file .env -f docker-compose.yml build api
+   docker compose --project-name miootz --env-file .env -f docker-compose.yml run --rm --no-deps \
+     --volume "$MIGRATION_SNAPSHOT_DIR:/migration:ro" api \
+     uv run python -m app.cli_auth import-passkeys \
+     --source /migration/pocket-id.db --source-rp-id auth.example.com --dry-run
+   ```
+
+   After reviewing the report and addressing conflicts, run the same command
+   with `--apply` instead of `--dry-run`. The import applies its database
+   migrations and passkey changes in one transaction. Pocket ID 2.19.3
+   does not store a signature counter, so imported counters start at zero.
+   Reruns preserve local counters and skip revoked credentials. The app
+   checks the recorded relying-party ID on startup and refuses to start
+   if the configured ID changes. Keep the import ledger with the database.
+
+4. Start the native stack and verify an imported administrator and member can
+   sign in. Also test the recovery path before inviting everyone back:
+
+   ```sh
+   docker compose --project-name miootz --env-file .env -f docker-compose.yml up -d --build
+   ```
+
+   Confirm `https://auth.example.com/.well-known/webauthn` returns the app
+   origin and `https://auth.example.com/passkey` is reachable over HTTPS.
+   Traefik forwards only these two exact auth-host paths to the API, without
+   changing their paths. Browsers that support related origins can use the
+   passkey directly from the app. Other supported browsers use a popup on the
+   auth origin; the app checks the popup's origin and window, then verifies
+   its response against the original single-use challenge. Allow popups if
+   the browser blocks this flow.
+
+Keep the Pocket ID backup, keys and original configuration until the new
+sign-in and recovery paths have been verified and the retention period ends.
+
 ### Rollback
 
 Take a fresh backup before rollback. To return to the previous v1 release,
@@ -156,8 +308,19 @@ stop the v2 services, restore the matching pre-upgrade Miootz and Pocket ID
 data and environment, and deploy the previous release. Changes made after
 the backup, including new passkeys and meetup activity, would need separate
 reconciliation. Check database compatibility and rehearse this process before
-the migration. Returning to transition mode in v2 keeps the native database
-and requires the retained Pocket ID service and configuration.
+the migration. If you only enrolled new app-host passkeys during transition
+and did not import Pocket ID passkeys, returning to transition mode in v2 can
+keep the native database; it requires the retained Pocket ID service and
+configuration.
+
+After a passkey import, do not switch the imported database to transition
+mode in place: imported credentials are bound to the old auth host and cannot
+sign in on the app host. Stop the native stack before returning the auth host
+to Pocket ID. Restore the matching pre-import Miootz and Pocket ID data and
+environment, including `AUTH_MODE=transition` and the original Pocket ID
+settings. Remove `WEBAUTHN_RP_ID` and `WEBAUTHN_AUTH_ORIGIN` before starting
+the transition profile, and verify both sign-in and recovery. Restoring a
+backup discards later changes unless they are reconciled separately.
 
 ### Enable Web Push
 

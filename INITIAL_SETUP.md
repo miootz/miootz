@@ -1,7 +1,7 @@
 # Initial setup
 
 This guide starts a new Miootz installation with native passkeys. For an
-existing installation using Pocket ID, follow the transition instructions in
+existing installation using Pocket ID, follow the upgrade instructions in
 the [deployment guide](docs/DEPLOYMENT.md#upgrade-from-pocket-id).
 
 ## Prerequisites
@@ -112,6 +112,4 @@ recipient. The command prints a time-limited, single-use link. Choose
 
 ## Upgrade from Pocket ID
 
-Set `AUTH_MODE=transition` explicitly and keep the existing Pocket ID
-configuration and data for enrollment. The full sequence and rollback are
-in [deployment](docs/DEPLOYMENT.md#upgrade-from-pocket-id).
+To keep existing passkeys, follow the [offline import procedure](docs/DEPLOYMENT.md#import-existing-pocket-id-passkeys) and retain the original passkey hostname. If players will enroll new passkeys instead, use [transition mode](docs/DEPLOYMENT.md#upgrade-from-pocket-id). Keep the Pocket ID configuration and data until sign-in and recovery are verified.

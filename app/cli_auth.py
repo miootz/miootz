@@ -3,17 +3,26 @@
 import argparse
 import asyncio
 
-from sqlalchemy import select, text
-
-from app.api.main import app  # noqa: F401 — register all ORM models
-from app.core.config import settings
-from app.core.database import Base, async_session, engine
-from app.core.migrations import run_sqlite_migrations
-from app.models.user import User
-from app.services.native_auth import issue_link, relying_party
-
 
 async def run(args: argparse.Namespace) -> None:
+    if args.command == "import-passkeys":
+        from app.services.passkey_import import ImportProblem, import_passkeys
+
+        try:
+            await import_passkeys(args.source, args.source_rp_id, args.dry_run)
+        except ImportProblem as exc:
+            raise SystemExit(f"Passkey import failed: {exc}") from exc
+        return
+
+    from sqlalchemy import select, text
+
+    from app.api.main import app  # noqa: F401 — register all ORM models
+    from app.core.config import settings
+    from app.core.database import Base, async_session, engine
+    from app.core.migrations import run_sqlite_migrations
+    from app.models.user import User
+    from app.services.native_auth import issue_link, relying_party
+
     if settings.AUTH_MODE == "demo":
         raise SystemExit("Account management is disabled in demo mode.")
     _, origin = relying_party()
@@ -91,6 +100,23 @@ def main():
     identity.add_argument("--user-id", type=int)
     commands.add_parser("recover").add_argument("--user-id", type=int, required=True)
     commands.add_parser("status")
+    importer = commands.add_parser(
+        "import-passkeys",
+        help="Import passkeys from a stopped Pocket ID SQLite database",
+    )
+    importer.add_argument(
+        "--source", required=True, help="Pocket ID SQLite database file"
+    )
+    importer.add_argument(
+        "--source-rp-id", required=True, help="Pocket ID's WebAuthn RP ID"
+    )
+    mode = importer.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--dry-run", action="store_true", help="Check without changing either database"
+    )
+    mode.add_argument(
+        "--apply", action="store_true", help="Apply the import atomically"
+    )
     asyncio.run(run(parser.parse_args()))
 
 

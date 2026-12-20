@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = ""
 
     # Public app URL for links in push notifications (no trailing slash).
+    WEBAUTHN_RP_ID: str = ""
+    WEBAUTHN_AUTH_ORIGIN: str = ""
     PUBLIC_APP_URL: str = "http://localhost:5173"
 
     # Web Push (VAPID) — optional; leave empty to disable browser push subscriptions

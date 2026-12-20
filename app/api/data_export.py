@@ -17,7 +17,7 @@ from app.core.database import Base, engine
 router = APIRouter()
 
 _EXCLUDED_TABLES = {
-    "auth_passkeys", "auth_sessions", "auth_challenges", "auth_links", "user_avatars",
+    "auth_passkey_imports", "auth_passkeys", "auth_sessions", "auth_challenges", "auth_links", "user_avatars",
     "chat_messages", "chat_receipts", "meetup_analytics", "meetup_rating_snapshots"}
 _EXCLUDED_COLUMNS = {
     "users": {"calculated_skill", "webauthn_user_handle", "avatar_version"},

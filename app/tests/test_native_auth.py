@@ -31,6 +31,8 @@ HEADERS = {"Origin": ORIGIN, "X-Miootz": "1"}
 @pytest.fixture(autouse=True)
 async def native_database(monkeypatch):
     monkeypatch.setattr(settings, "AUTH_MODE", "native")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "")
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "")
     monkeypatch.setattr(settings, "PUBLIC_APP_URL", ORIGIN)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
@@ -39,6 +41,9 @@ async def native_database(monkeypatch):
 
 
 class Authenticator:
+    origin = ORIGIN
+    embedded = False
+
     def __init__(self):
         self.private_key = ec.generate_private_key(ec.SECP256R1())
         self.credential_id = (
@@ -71,7 +76,8 @@ class Authenticator:
             {
                 "type": "webauthn.create",
                 "challenge": options["challenge"],
-                "origin": ORIGIN,
+                "origin": self.origin,
+                "crossOrigin": self.embedded,
             }
         ).encode()
         ident = bytes_to_base64url(self.credential_id)
@@ -100,7 +106,8 @@ class Authenticator:
             {
                 "type": "webauthn.get",
                 "challenge": options["challenge"],
-                "origin": ORIGIN,
+                "origin": self.origin,
+                "crossOrigin": self.embedded,
             }
         ).encode()
         signature = self.private_key.sign(
@@ -389,3 +396,71 @@ async def test_logout_only_detaches_this_browser_and_blocks_switching_players():
         assert list(await db.scalars(select(WebPushSubscription.endpoint))) == [
             "https://push.example/laptop"
         ]
+
+
+@pytest.mark.asyncio
+async def test_retained_host_serves_only_discovery_and_isolated_window(monkeypatch):
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.test")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://auth.test") as client:
+        assert (await client.get("/.well-known/webauthn")).json() == {"origins": [ORIGIN]}
+        popup = await client.get("/passkey")
+        assert popup.status_code == 200 and ORIGIN in popup.text
+        assert "frame-ancestors 'none'" in popup.headers["content-security-policy"]
+        assert "set-cookie" not in popup.headers
+        assert (await client.get("/auth/config")).status_code == 404
+        assert (await client.post("/auth/login/options", headers=HEADERS)).status_code == 404
+        assert (await client.get("https://auth.test:444/passkey")).status_code == 404
+        assert (await client.get(ORIGIN + "/passkey")).status_code in (401, 404)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", [ORIGIN, "https://auth.test"])
+async def test_retained_rp_signin(monkeypatch, origin):
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.test")
+    _, token = await player_and_link()
+    key = Authenticator()
+    key.origin = origin
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        data, _ = await enroll(client, token, key)
+        assert data["publicKey"]["rp"]["id"] == "auth.test"
+        assert data["auth_origin"] == "https://auth.test"
+        await client.post("/auth/logout", headers=HEADERS)
+        for key.origin, key.embedded, expected in [
+            ("https://other.test", False, 400), (origin, True, 400), (origin, False, 200)
+        ]:
+            options = (await client.post("/auth/login/options", json={}, headers=HEADERS)).json()
+            assert options["publicKey"]["rpId"] == "auth.test"
+            result = await client.post("/auth/login/verify", headers=HEADERS, json={
+                "challenge_id": options["challenge_id"], "credential": key.assertion(options["publicKey"]),
+            })
+            assert result.status_code == expected, result.text
+
+
+@pytest.mark.parametrize("target", ["", "http://auth.test", "https://other.test", "https://auth.test/path"])
+def test_mismatched_retained_origin_fails_closed(monkeypatch, target):
+    from app.services.native_auth import relying_party
+
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", target)
+    with pytest.raises(RuntimeError):
+        relying_party()
+
+
+@pytest.mark.asyncio
+async def test_imported_rp_cannot_silently_change_on_restart(monkeypatch):
+    from app.models.passkey_import import AuthPasskeyImport
+    from app.services.native_auth import check_imported_rp
+
+    async with async_session() as db:
+        db.add(AuthPasskeyImport(
+            credential_id=b"credential", pocket_id_sub="subject", user_id=1,
+            public_key_sha256="0" * 64, source_rp_id="auth.test",
+        ))
+        await db.flush()
+        with pytest.raises(RuntimeError, match="original WebAuthn RP ID"):
+            await check_imported_rp(db)
+        monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
+        monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.test")
+        await check_imported_rp(db)

@@ -61,12 +61,16 @@ auth_mode="$(env_get AUTH_MODE)"
 case "$auth_mode" in
   native) ;;
   transition)
+    if [[ -n "$(env_get WEBAUTHN_RP_ID)" || -n "${WEBAUTHN_RP_ID:-}" ]]; then
+      echo "Unset WEBAUTHN_RP_ID while AUTH_MODE=transition; Pocket ID must retain its host until it is stopped." >&2
+      exit 1
+    fi
     for key in AUTH_DOMAIN ENCRYPTION_KEY; do
       [[ -n "$(env_get "$key")" ]] || { echo "Set $key in $ENV_FILE for transition mode." >&2; exit 1; }
     done
     ;;
   *)
-    echo "Set AUTH_MODE=native for a new installation or AUTH_MODE=transition for an existing Pocket ID installation in $ENV_FILE." >&2
+    echo "Set AUTH_MODE=native for new installations or offline passkey imports or AUTH_MODE=transition for new enrollment via Pocket ID in $ENV_FILE." >&2
     exit 1
     ;;
 esac

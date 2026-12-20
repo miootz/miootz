@@ -1,11 +1,102 @@
+import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
+import textwrap
 
 import pytest
 
 from scripts import bootstrap_pocket_id
+
+
+def test_documented_snapshot_preserves_uncheckpointed_pocket_id_wal(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    target = tmp_path / "miootz.db"
+    source = tmp_path / "pocket-id.db"
+    snapshot = tmp_path / "snapshot" / "pocket-id.db"
+    snapshot.parent.mkdir()
+    create_wal = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+connection.execute('PRAGMA journal_mode=WAL')
+connection.execute('CREATE TABLE records (value TEXT)')
+connection.execute('INSERT INTO records VALUES (?)', (sys.argv[2],))
+connection.commit()
+os._exit(0)
+"""
+    for path, value in ((target, "target"), (source, "from-wal")):
+        subprocess.run([sys.executable, "-c", create_wal, str(path), value], check=True)
+        assert Path(f"{path}-wal").stat().st_size > 0
+
+    docs = (root / "docs/DEPLOYMENT.md").read_text()
+    start = '   python3 - "$MIOOTZ_DB" "$POCKET_ID_LIVE_DB" "$MIGRATION_SNAPSHOT_DIR/pocket-id.db" <<\'PY\'\n'
+    example = textwrap.dedent(docs.split(start, 1)[1].split("   PY\n", 1)[0])
+    result = subprocess.run(
+        [sys.executable, "-", str(target), str(source), str(snapshot)],
+        input=example, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(snapshot) as database:
+        assert database.execute("SELECT value FROM records").fetchone() == ("from-wal",)
+    target_wal = Path(f"{target}-wal")
+    assert not target_wal.exists() or target_wal.stat().st_size == 0
+
+
+@pytest.mark.parametrize("is_dev", [False, True])
+@pytest.mark.parametrize(("auth_mode", "separate_host"), [
+    ("native", False), ("native", True), ("transition", False),
+])
+def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, auth_mode, separate_host):
+    if not shutil.which("docker"):
+        pytest.skip("Docker Compose is not installed")
+    probe = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
+    if probe.returncode:
+        pytest.skip("Docker Compose is not available")
+
+    root = Path(__file__).resolve().parents[2]
+    compose_name = "docker-compose.dev.yml" if is_dev else "docker-compose.yml"
+    env_name = ".env.dev" if is_dev else ".env"
+    (tmp_path / compose_name).write_text((root / compose_name).read_text())
+    origin = "https://auth.example.test" + (":8443" if is_dev else "")
+    values = {
+        "APP_DOMAIN": "app.example.test",
+        "API_DOMAIN": "api.example.test",
+        "AUTH_DOMAIN": "auth.example.test",
+        "AUTH_MODE": auth_mode,
+        "ACME_EMAIL": "test@example.test",
+        "PUBLIC_APP_URL": "https://app.example.test" + (":8443" if is_dev else ""),
+    }
+    if separate_host:
+        values.update(WEBAUTHN_RP_ID="auth.example.test", WEBAUTHN_AUTH_ORIGIN=origin)
+    (tmp_path / env_name).write_text("".join(f"{key}={value}\n" for key, value in values.items()))
+    env = os.environ.copy()
+    for key in (*values, "WEBAUTHN_RP_ID", "WEBAUTHN_AUTH_ORIGIN", "COMPOSE_FILE", "COMPOSE_PROFILES"):
+        env.pop(key, None)
+    command = ["docker", "compose", "--env-file", env_name, "-f", compose_name]
+    if auth_mode == "transition":
+        command.extend(["--profile", "transition"])
+    result = subprocess.run(command + ["config", "--format", "json"], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    services = json.loads(result.stdout)["services"]
+    api = services["api"]
+    assert api["environment"]["WEBAUTHN_RP_ID"] == ("auth.example.test" if separate_host else "")
+    assert api["environment"]["WEBAUTHN_AUTH_ORIGIN"] == (origin if separate_host else "")
+    labels = api["labels"]
+    host = "auth.example.test" if separate_host else "api.example.test"
+    assert labels["traefik.http.routers.webauthn.rule"] == (
+        f"Host(`{host}`) && (Path(`/.well-known/webauthn`) || Path(`/passkey`))"
+    )
+    assert labels["traefik.http.routers.webauthn.service"] == "api"
+    assert labels["traefik.http.routers.webauthn.entrypoints"] == "websecure"
+    assert labels["traefik.http.routers.webauthn.tls"] == "true"
+    assert labels.get("traefik.http.routers.webauthn.tls.certresolver") == (None if is_dev else "letsencrypt")
+    assert "traefik.http.routers.webauthn.middlewares" not in labels
+    if auth_mode == "transition":
+        assert services["pocket-id"]["labels"]["traefik.http.routers.pocketid.rule"] == "Host(`auth.example.test`)"
 
 
 @pytest.mark.parametrize(
@@ -206,7 +297,10 @@ def test_host_deploy_promotes_only_healthy_release(tmp_path, target, healthy):
         (base / "data").mkdir()
     (base / "current").symlink_to("previous")
 
-    env = dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_HEALTH="1" if healthy else "0")
+    env = dict(
+        os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_HEALTH="1" if healthy else "0",
+        WEBAUTHN_RP_ID="auth.example.test" if target == "demo" else "",
+    )
     result = subprocess.run(
         [
             "bash", "-c",
@@ -226,8 +320,11 @@ def test_host_deploy_promotes_only_healthy_release(tmp_path, target, healthy):
         assert (release / ".env").resolve() == base / ".env"
 
 
-@pytest.mark.parametrize("mode", ["", "native", "transition"])
-def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode):
+@pytest.mark.parametrize(
+    ("mode", "rp_id"),
+    [("", ""), ("native", ""), ("native", "auth.example.test"), ("transition", "")],
+)
+def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode, rp_id):
     root = Path(__file__).resolve().parents[2]
     script = (root / "scripts/deploy-host.sh").read_text().replace(
         'base="$HOME/miootz/$target"', 'base="$TEST_DEPLOY_ROOT/miootz/$target"'
@@ -239,16 +336,20 @@ def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode):
     release = base / "releases" / revision
     release.mkdir(parents=True)
     (base / "data").mkdir()
-    (base / ".env").write_text(f"APP_DOMAIN=app.example.test\nAUTH_MODE={mode}\n")
+    (base / ".env").write_text(
+        f"APP_DOMAIN=app.example.test\nAUTH_MODE={mode}\nWEBAUTHN_RP_ID={rp_id}\n"
+    )
     log = tmp_path / "docker.log"
     wrapper = '''
         docker() { printf '%s\\n' "$*" >> "$TEST_LOG"; }
         flock() { :; }
         source "$1" production "$2"
     '''
+    env = dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_LOG=str(log))
+    env.pop("WEBAUTHN_RP_ID", None)
     result = subprocess.run(
         ["bash", "-c", wrapper, "test", str(script_path), revision],
-        env=dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_LOG=str(log)),
+        env=env,
         capture_output=True,
         text=True,
     )
@@ -260,6 +361,72 @@ def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode):
         assert result.returncode == 0, result.stderr
         calls = log.read_text()
         assert ("--profile transition" in calls) is (mode == "transition")
+
+
+@pytest.mark.parametrize("configured_in", ["file", "shell"])
+def test_host_deploy_rejects_transition_with_passkey_host(tmp_path, configured_in):
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "scripts/deploy-host.sh").read_text().replace(
+        'base="$HOME/miootz/$target"', 'base="$TEST_DEPLOY_ROOT/miootz/$target"'
+    )
+    script_path = tmp_path / "deploy-host.sh"
+    script_path.write_text(script)
+    base = tmp_path / "miootz/production"
+    revision = f"{'b' * 40}-42-1"
+    (base / "releases" / revision).mkdir(parents=True)
+    (base / "data").mkdir()
+    rp_entry = "WEBAUTHN_RP_ID=\"auth.example.test\"\n" if configured_in == "file" else ""
+    (base / ".env").write_text(f"AUTH_MODE=transition\n{rp_entry}")
+    log = tmp_path / "docker.log"
+    env = dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_LOG=str(log))
+    env.pop("WEBAUTHN_RP_ID", None)
+    if configured_in == "shell":
+        env["WEBAUTHN_RP_ID"] = "auth.example.test"
+    result = subprocess.run(
+        [
+            "bash", "-c",
+            'docker() { printf "%s\\n" "$*" >> "$TEST_LOG"; }; '
+            'flock() { :; }; source "$1" production "$2"',
+            "test", str(script_path), revision,
+        ],
+        env=env, capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "Unset WEBAUTHN_RP_ID while AUTH_MODE=transition" in result.stderr
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("is_dev", [False, True])
+@pytest.mark.parametrize("configured_in", ["file", "shell"])
+def test_bootstrap_rejects_transition_with_passkey_host(tmp_path, is_dev, configured_in):
+    root = Path(__file__).resolve().parents[2]
+    script_dir = tmp_path / "scripts"
+    script_dir.mkdir()
+    script = script_dir / "bootstrap.sh"
+    script.write_text((root / "scripts/bootstrap.sh").read_text())
+    env_name = ".env.dev" if is_dev else ".env"
+    rp_entry = "WEBAUTHN_RP_ID='auth.example.test'\n" if configured_in == "file" else ""
+    (tmp_path / env_name).write_text(
+        "APP_DOMAIN=app.example.test\nAPI_DOMAIN=api.example.test\n"
+        "PUBLIC_APP_URL=https://app.example.test\nAUTH_MODE=transition\n"
+        f"AUTH_DOMAIN=auth.example.test\nENCRYPTION_KEY=example\n{rp_entry}"
+    )
+    command = ["bash", str(script)] + (["--dev"] if is_dev else [])
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text('#!/bin/sh\necho called > "$TEST_LOG"\n')
+    docker.chmod(0o700)
+    log = tmp_path / "docker.log"
+    env = os.environ.copy()
+    env.pop("WEBAUTHN_RP_ID", None)
+    env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", TEST_LOG=str(log))
+    if configured_in == "shell":
+        env["WEBAUTHN_RP_ID"] = "auth.example.test"
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Unset WEBAUTHN_RP_ID while AUTH_MODE=transition" in result.stderr
+    assert not log.exists()
 
 
 @pytest.mark.parametrize(

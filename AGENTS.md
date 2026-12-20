@@ -13,7 +13,11 @@ React SPA, native passkey authentication, SQLite, Traefik and Web Push.
   challenge expiry and single-use semantics.
 - **Invitations** link a new credential to an existing player. Admin recovery
   and the local CLI issue time-limited, single-use enrollment links.
-- **Migration** can temporarily use `AUTH_MODE=transition` and the Compose
+- **Migration** can retain the original passkey hostname in native mode with
+  the offline `import-passkeys` CLI and `WEBAUTHN_RP_ID` plus
+  `WEBAUTHN_AUTH_ORIGIN`. Keep the import ledger private and preserve it
+  across recovery and deletion to prevent reimporting revoked credentials.
+  Alternatively, temporarily use `AUTH_MODE=transition` and the Compose
   `transition` profile to let linked Pocket ID users enroll a native
   passkey. Pocket ID remains on v2.19.3 during this transition. Do not remove
   its configuration or data until account enrollment and recovery are verified.

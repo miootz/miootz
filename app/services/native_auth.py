@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.timeutil import utcnow
 from app.models.auth import AuthLink, AuthPasskey, AuthSession
+from app.models.passkey_import import AuthPasskeyImport
 from app.models.user import User
 
 COOKIE_NAME = "miootz_session"
@@ -43,7 +44,44 @@ def relying_party() -> tuple[str, str]:
     ):
         raise RuntimeError("Passkeys require HTTPS except on localhost")
     origin = f"{url.scheme}://{url.netloc}"
-    return host, origin
+    rp = settings.WEBAUTHN_RP_ID
+    auth = settings.WEBAUTHN_AUTH_ORIGIN
+    if not rp and not auth:
+        return host, origin
+    # A separate RP is deliberate and must own a dedicated HTTPS origin.
+    # Never infer trust from incoming Host or forwarded headers.
+    target = urlsplit(auth)
+    if (
+        settings.AUTH_MODE != "native"
+        or not rp
+        or rp == host
+        or url.scheme != "https"
+        or target.scheme != "https"
+        or target.hostname != rp
+        or not rp.isascii()
+        or not all(part and part.replace("-", "").isalnum() for part in rp.split("."))
+        or auth != f"https://{rp}" + (f":{target.port}" if target.port else "")
+        or target.port == 443
+        or origin != f"https://{host}" + (f":{url.port}" if url.port else "")
+        or url.port == 443
+    ):
+        raise RuntimeError("Set a dedicated HTTPS WEBAUTHN_AUTH_ORIGIN matching WEBAUTHN_RP_ID in native mode")
+    return rp, origin
+
+
+def passkey_origins() -> list[str]:
+    _, app_origin = relying_party()
+    return [app_origin, settings.WEBAUTHN_AUTH_ORIGIN] if settings.WEBAUTHN_AUTH_ORIGIN else [app_origin]
+
+
+async def check_imported_rp(db: AsyncSession) -> None:
+    """Stop a misconfigured redeploy before users enroll on a different host."""
+    imported = set(await db.scalars(select(AuthPasskeyImport.source_rp_id).distinct()))
+    if imported and (settings.AUTH_MODE != "native" or imported != {relying_party()[0]}):
+        raise RuntimeError(
+            "Imported passkeys require native mode and the original WebAuthn RP ID. "
+            "Restore the configuration used for import before starting Miootz."
+        )
 
 
 def _cookie_is_secure() -> bool:

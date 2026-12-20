@@ -23,6 +23,7 @@ from app.api import (
     users,
 )
 from app.api.middleware import AuthMiddleware
+from app.api.passkey_host import router as passkey_host_router
 from app.api.rate_limit import limiter
 from app.core.config import settings
 from app.core.database import Base, engine, get_db, init_db
@@ -34,7 +35,7 @@ from app.models import match_goal  # noqa: F401 — MatchGoal
 from app.models import web_push_subscription  # noqa: F401
 from app.models import user_notification_preference  # noqa: F401
 from app.core.migrations import run_sqlite_migrations
-from app.services.native_auth import relying_party
+from app.services.native_auth import check_imported_rp, relying_party
 from app.services.recurrence_scheduler import sync_game_template_jobs_from_db
 from app.services.scheduler_setup import shutdown_scheduler, start_scheduler
 from app.services.rating_settings import (
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
         await run_sqlite_migrations(conn)
         async with AsyncSession(bind=conn) as db:
+            await check_imported_rp(db)
             if await db.get(RatingSettings, 1) is None:
                 db.add(RatingSettings(id=1))
                 await db.flush()
@@ -109,6 +111,8 @@ if _cors:
 
 _hosts = [h.strip() for h in settings.TRUSTED_HOSTS.split(",") if h.strip()]
 if _hosts:
+    if settings.WEBAUTHN_RP_ID:
+        _hosts.append(settings.WEBAUTHN_RP_ID)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=_hosts)
 
 app.add_middleware(AuthMiddleware)
@@ -125,6 +129,7 @@ async def private_identity_responses(request: Request, call_next):
     return response
 
 
+app.include_router(passkey_host_router)
 app.include_router(auth.router)
 app.include_router(invites.router)
 app.include_router(audit.router)

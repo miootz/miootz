@@ -15,18 +15,26 @@ if [[ "$target" == production ]]; then
   [[ -d "$base/data" ]] || { echo 'Production data directory is missing' >&2; exit 1; }
   # Existing v1 env files have no AUTH_MODE. Require an explicit selection so
   # a deployment cannot silently disable Pocket ID before accounts migrate.
-  auth_mode=$(awk '
-    /^[[:space:]]*AUTH_MODE=/ {
+  env_get() {
+    awk -v key="$1" '
+    $0 ~ "^[[:space:]]*" key "=" {
       value = substr($0, index($0, "=") + 1)
       sub(/[[:space:]]+#.*/, "", value)
       gsub(/^[[:space:]\047\042]+|[[:space:]\047\042]+$/, "", value)
     }
     END { print value }
-  ' "$base/.env")
+    ' "$base/.env"
+  }
+  auth_mode=$(env_get AUTH_MODE)
   case "$auth_mode" in
     native|transition) ;;
-    *) echo 'Set AUTH_MODE=transition for an existing Pocket ID installation or AUTH_MODE=native for a new installation in the host .env before deploying.' >&2; exit 1 ;;
+    *) echo 'Set AUTH_MODE=transition for new enrollment via Pocket ID or AUTH_MODE=native for new installations or offline passkey imports in the host .env before deploying.' >&2; exit 1 ;;
   esac
+  if [[ "$auth_mode" == transition ]] &&
+     [[ -n "$(env_get WEBAUTHN_RP_ID)" || -n "${WEBAUTHN_RP_ID:-}" ]]; then
+    echo 'Unset WEBAUTHN_RP_ID while AUTH_MODE=transition; Pocket ID must retain its host until it is stopped.' >&2
+    exit 1
+  fi
   export AUTH_MODE="$auth_mode"
   export MIOOTZ_DATA_DIR="$base/data"
   ln -s "$base/.env" "$release/.env"

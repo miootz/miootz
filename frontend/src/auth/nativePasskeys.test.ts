@@ -54,3 +54,62 @@ it("uses the browser passkey response for a native sign-in", async () => {
     body: JSON.stringify({ challenge_id: "challenge", credential }),
   }));
 });
+
+it("accepts only the dedicated window's correlated response without sharing enrollment secrets", async () => {
+  const origin = "https://auth.test";
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+    challenge_id: "secret", auth_origin: origin, publicKey: { challenge: "value" },
+  }));
+  create.mockRejectedValueOnce(new DOMException("Unsupported", "SecurityError"));
+  const popup = { postMessage: vi.fn(), close: vi.fn() };
+  vi.stubGlobal("open", vi.fn().mockReturnValue(popup));
+  const show = vi.fn();
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: show });
+  try {
+    const task = registerPasskey("invite");
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    document.querySelector<HTMLButtonElement>("dialog button")!.click();
+    const send = (data: object, from = origin, source: unknown = popup) => {
+      const event = new MessageEvent("message", { origin: from, data });
+      Object.defineProperty(event, "source", { value: source });
+      window.dispatchEvent(event);
+    };
+    const ready = { type: "miootz-ready" };
+    send(ready, "https://elsewhere.test");
+    send(ready, origin, window);
+    expect(popup.postMessage).not.toHaveBeenCalled();
+    send(ready);
+    expect(popup.postMessage).toHaveBeenCalledWith({
+      type: "miootz-options", publicKey: { challenge: "value" }, register: true, state: expect.any(String),
+    }, origin);
+    const result = { type: "miootz-result", credential, state: popup.postMessage.mock.calls[0][0].state };
+    send({ ...result, state: "wrong" });
+    send(result, "https://elsewhere.test");
+    expect(popup.close).not.toHaveBeenCalled();
+    send(result);
+    await task;
+    expect(popup.close).toHaveBeenCalledOnce();
+    expect(apiFetch).toHaveBeenLastCalledWith("/auth/register/verify", expect.objectContaining({
+      body: JSON.stringify({ challenge_id: "secret", credential, token: "invite" }),
+    }));
+  } finally {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  }
+});
+
+it("stops a blocked sign-in window without submitting a credential", async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({
+    challenge_id: "secret", auth_origin: "https://auth.test", publicKey: { challenge: "value" },
+  }));
+  get.mockRejectedValueOnce(new DOMException("Unsupported", "SecurityError"));
+  vi.stubGlobal("open", vi.fn().mockReturnValue(null));
+  const show = function (this: HTMLDialogElement) { this.querySelector("button")!.click(); };
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: show });
+  try {
+    await expect(signInWithPasskey()).rejects.toThrow("Allow pop-ups");
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(document.querySelector("dialog")).toBeNull();
+  } finally {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  }
+});

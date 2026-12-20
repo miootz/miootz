@@ -36,6 +36,7 @@ from app.services.native_auth import (
     CHALLENGE_LIFETIME,
     clear_session_cookie,
     create_session,
+    passkey_origins,
     relying_party,
     require_recent_auth,
     set_session_cookie,
@@ -203,6 +204,12 @@ def b64value(raw: bytes) -> str:
     return bytes_to_base64url(raw)
 
 
+def require_top_level_ceremony(credential: dict) -> None:
+    raw = base64url_to_bytes(credential["response"]["clientDataJSON"])
+    if json.loads(raw).get("crossOrigin", False) is not False:
+        raise ValueError("Embedded passkey ceremonies are unsupported")
+
+
 @router.post("/link/preview")
 @limiter.limit(LIMIT_MUTATION)
 async def link_preview(
@@ -275,6 +282,7 @@ async def registration_options(
         ),
     )
     return {
+        "auth_origin": settings.WEBAUTHN_AUTH_ORIGIN or None,
         "challenge_id": challenge_id,
         "publicKey": json.loads(options_to_json(options)),
     }
@@ -297,13 +305,14 @@ async def registration_verify(
     else:
         validate_challenge_identity(request, challenge)
         await require_enrollment_identity(db, request)
-    rp_id, origin = relying_party()
+    rp_id, _ = relying_party()
     try:
+        require_top_level_ceremony(body.credential)
         verified = verify_registration_response(
             credential=body.credential,
             expected_challenge=challenge["challenge"],
             expected_rp_id=rp_id,
-            expected_origin=origin,
+            expected_origin=passkey_origins(),
             require_user_presence=True,
             require_user_verification=True,
         )
@@ -388,6 +397,7 @@ async def registration_verify(
         user_id=user.id,
         credential_id=verified.credential_id,
         public_key=verified.credential_public_key,
+        aaguid=verified.aaguid,
         sign_count=verified.sign_count,
         name=(body.name or "").strip() or "Passkey",
         device_type=verified.credential_device_type.value,
@@ -455,6 +465,7 @@ async def login_options(request: Request, db: AsyncSession = Depends(get_db)):
         session_id=session_id,
     )
     return {
+        "auth_origin": settings.WEBAUTHN_AUTH_ORIGIN or None,
         "challenge_id": challenge_id,
         "publicKey": json.loads(options_to_json(options)),
     }
@@ -508,15 +519,16 @@ async def login_verify(
         user_handle and user_handle != user.webauthn_user_handle
     ):
         raise HTTPException(status_code=400, detail="Passkey sign-in failed.")
-    rp_id, origin = relying_party()
+    rp_id, _ = relying_party()
     old_count = passkey.sign_count
     passkey_id, user_id, key_created_at = passkey.id, user.id, passkey.created_at
     try:
+        require_top_level_ceremony(body.credential)
         verified = verify_authentication_response(
             credential=body.credential,
             expected_challenge=challenge["challenge"],
             expected_rp_id=rp_id,
-            expected_origin=origin,
+            expected_origin=passkey_origins(),
             credential_public_key=passkey.public_key,
             credential_current_sign_count=old_count,
             require_user_verification=True,

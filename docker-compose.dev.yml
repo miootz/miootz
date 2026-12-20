@@ -57,6 +57,8 @@ services:
     environment:
       AUTH_MODE: "${AUTH_MODE:?Set AUTH_MODE=native or transition in .env.dev}"
       PUBLIC_APP_URL: "${PUBLIC_APP_URL:?Set PUBLIC_APP_URL in .env.dev}"
+      WEBAUTHN_RP_ID: "${WEBAUTHN_RP_ID:-}"
+      WEBAUTHN_AUTH_ORIGIN: "${WEBAUTHN_AUTH_ORIGIN:-}"
       POCKET_ID_INTERNAL_URL: "http://pocket-id:1411"
     volumes:
       - ./app:/app/app
@@ -78,6 +80,14 @@ services:
       - "traefik.http.routers.api-on-app.middlewares=api-strip@docker"
       - "traefik.http.routers.api-on-app.service=api"
       - "traefik.http.routers.api-on-app.priority=100"
+      # The API host is the inert default: it already routes all paths to api.
+      - >-
+        traefik.http.routers.webauthn.rule=Host(`${WEBAUTHN_RP_ID:-${API_DOMAIN}}`) &&
+        (Path(`/.well-known/webauthn`) || Path(`/passkey`))
+      - "traefik.http.routers.webauthn.entrypoints=websecure"
+      - "traefik.http.routers.webauthn.tls=true"
+      - "traefik.http.routers.webauthn.service=api"
+      - "traefik.http.routers.webauthn.priority=100"
 
   frontend:
     build:

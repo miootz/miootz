@@ -17,6 +17,7 @@ class AuthPasskey(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    aaguid: Mapped[str | None] = mapped_column(String(36))
     credential_id: Mapped[bytes] = mapped_column(LargeBinary, unique=True, index=True)
     public_key: Mapped[bytes] = mapped_column(LargeBinary)
     sign_count: Mapped[int] = mapped_column(Integer, default=0)

@@ -15,7 +15,7 @@ function validBase64Url(value: string): boolean {
 async function syncPasskeys(keys: Passkey[]): Promise<void> {
   const first = keys[0];
   if (!first || !window.PublicKeyCredential?.signalAllAcceptedCredentials ||
-      !first.rp_id || !validBase64Url(first.user_handle) ||
+      first.rp_id !== window.location.hostname || !validBase64Url(first.user_handle) ||
       !keys.every((key) => validBase64Url(key.credential_id))) return;
   try {
     await PublicKeyCredential.signalAllAcceptedCredentials({
@@ -91,7 +91,7 @@ export function AccountSettings() {
         void run(async () => {
           await patchMyProfile({ display_name: name.trim() });
           const first = passkeys[0];
-          if (first && typeof window.PublicKeyCredential?.signalCurrentUserDetails === "function" && validBase64Url(first.user_handle)) {
+          if (first && first.rp_id === window.location.hostname && typeof window.PublicKeyCredential?.signalCurrentUserDetails === "function" && validBase64Url(first.user_handle)) {
             try {
               await PublicKeyCredential.signalCurrentUserDetails({
                 rpId: first.rp_id, userId: first.user_handle,
