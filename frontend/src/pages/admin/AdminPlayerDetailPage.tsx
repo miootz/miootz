@@ -11,6 +11,7 @@ import {
 	Trash2,
 	XCircle,
 } from "lucide-react";
+import { RegisteredPasskeyIcon } from "../../components/admin/RegisteredPasskeyIcon";
 import { QRCodeSVG } from "qrcode.react";
 import { createRecoveryLink, signInWithPasskey } from "../../auth/nativePasskeys";
 import {
@@ -609,9 +610,7 @@ export function AdminPlayerDetailPage() {
 
 
 				{user.has_passkey ? (
-					<p className="flex items-center gap-2 text-sm font-medium text-team-a">
-						<CheckCircle2 className="h-4 w-4" aria-hidden /> Passkey registered
-					</p>
+					<RegisteredPasskeyIcon />
 				) : (
 					<p className="flex items-center gap-2 text-sm text-ink-dim">
 						<XCircle className="h-4 w-4 text-ink-faint" aria-hidden /> No Miootz passkey yet
