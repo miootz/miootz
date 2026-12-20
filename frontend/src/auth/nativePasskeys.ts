@@ -119,6 +119,30 @@ function openPasskeyWindow(origin: string, publicKey: CeremonyOptions["publicKey
   });
 }
 
+// Extensions can leave binary fields in toJSON(). Encode them before
+// JSON.stringify turns an ArrayBuffer into {} and loses the account ID.
+function serializeAssertion(json: AuthenticationResponseJSON, raw?: AuthenticatorAssertionResponse) {
+  const response = { ...json.response };
+  for (const field of ["userHandle", "authenticatorData", "clientDataJSON", "signature"] as const) {
+    const encoded: unknown = response[field];
+    if (typeof encoded === "string" && encoded) continue;
+    const value: unknown = raw?.[field] ?? encoded;
+    if (Object.prototype.toString.call(value) === "[object ArrayBuffer]" || ArrayBuffer.isView(value)) {
+      const bytes = ArrayBuffer.isView(value)
+        ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+        : new Uint8Array(value as ArrayBuffer);
+      response[field] = btoa(Array.from(bytes, b => String.fromCharCode(b)).join(""))
+        .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    } else if (typeof value === "string") {
+      response[field] = value;
+    } else if (field === "userHandle" && value && typeof value === "object" && !Object.keys(value).length) {
+      // No bytes survived serialization. Use the account-bound retry flow.
+      delete response.userHandle;
+    }
+  }
+  return { ...json, response };
+}
+
 async function ceremony({ publicKey, auth_origin }: CeremonyOptions, register: boolean) {
   try {
     const key = register
@@ -129,11 +153,14 @@ async function ceremony({ publicKey, auth_origin }: CeremonyOptions, register: b
           publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey as PublicKeyCredentialRequestOptionsJSON),
         });
     if (!key) throw new Error("No passkey was selected. Try again.");
-    return (key as PublicKeyCredential).toJSON();
+    const credential = key as PublicKeyCredential;
+    const json = credential.toJSON();
+    return register ? json : serializeAssertion(json as AuthenticationResponseJSON, credential.response as AuthenticatorAssertionResponse);
   } catch (error) {
     if (auth_origin && error instanceof DOMException &&
         ["SecurityError", "NotAllowedError", "NotSupportedError"].includes(error.name)) {
-      return openPasskeyWindow(auth_origin, publicKey, register);
+      const json = await openPasskeyWindow(auth_origin, publicKey, register);
+      return register ? json : serializeAssertion(json as AuthenticationResponseJSON);
     }
     throw error;
   }
