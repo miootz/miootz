@@ -12,12 +12,12 @@ Going forward, I encourage other contributors to responsibly vibe-code features 
 
 
 Miootz is an amateur-football meetup app: organize weekly sessions, invite members
-through passkey-based OIDC (Pocket ID), manage join/leave lists and waitlists, chat,
+with native passkeys, manage join/leave lists and waitlists, chat,
 and run live matches with timer, score, and post-match peer ratings. Notifications are
 **Web Push only** (VAPID) — there is no mail delivery in the stack.
 
 Stack: FastAPI backend (`app/`), React + Vite frontend (`frontend/`), Docker Compose
-with Traefik + Pocket ID.
+with Traefik.
 
 ## Meetup chat notifications
 
@@ -73,14 +73,14 @@ Adjusted Rating and set [peer rating eligibility](docs/RATINGS.md) under
    cp .env.dev.example .env.dev    # dev stack (docker-compose.dev.yml)
    ```
 
-2. Bootstrap the full stack (Pocket ID + API + Frontend) in one command:
+2. Start the stack and create an administrator enrollment link:
 
    ```bash
-   ./scripts/bootstrap.sh --dev
+   ./scripts/bootstrap.sh --dev --admin-name 'Your Name'
    ```
 
-   See [INITIAL_SETUP.md](INITIAL_SETUP.md) to create the admin account and
-   complete the setup.
+   Open the printed single-use link to create the administrator's passkey.
+   See [INITIAL_SETUP.md](INITIAL_SETUP.md) for local TLS and setup details.
 
 ## Demo (local, no passkey)
 
@@ -135,7 +135,7 @@ to run both hosted-style rooms locally and try them with multiple accounts.
 
 ### Production deployment
 
-For version 1.0.0 releases and server operations, see the
+For release deployments, the Pocket ID transition and server operations, see the
 [deployment guide](docs/DEPLOYMENT.md).
 
 Use a Linux server with Docker Compose, a domain you control, and persistent
@@ -144,42 +144,23 @@ this configuration has not been load-tested. Run the commands below from the
 repository root on that server. Use a separate host from the development/demo
 stacks, which share container names.
 
-1. Point the public DNS records for your app, API, and authentication hostnames
-   at the server. Allow inbound TCP ports **80 and 443**. Only publish IPv6
-   records if the server is reachable over IPv6 too. With Cloudflare DNS, start
-   with the records set to **DNS only**.
-2. Copy `.env.example` to `.env` and edit it before starting:
+1. Point the app and API DNS records at the server. Open TCP ports **80 and
+   443** for HTTPS and Let's Encrypt renewal.
+2. Copy `.env.example` to `.env` and set `APP_DOMAIN`, `API_DOMAIN`,
+   `ACME_EMAIL`, `PUBLIC_APP_URL` and `TRUSTED_HOSTS`. Keep
+   `AUTH_MODE=native` for a new installation.
+3. Start the stack and create the first administrator's enrollment link.
 
    ```bash
-   cp .env.example .env
+   ./scripts/bootstrap.sh --admin-name 'Your Name'
    ```
 
-   Set `APP_DOMAIN`, `API_DOMAIN`, `AUTH_DOMAIN`, and `ACME_EMAIL` (a contact
-   email for Let's Encrypt). Set `PUBLIC_APP_URL` to `https://` followed by
-   `APP_DOMAIN`, and update `TRUSTED_HOSTS` to your three hostnames. The bootstrap
-   generates the Pocket ID keys. Configure the VAPID keys if you want Web Push
-   notifications. Install Python 3.14+ and uv as described in
-   [the setup guide](INITIAL_SETUP.md).
-3. Bootstrap production:
+4. Open the printed link over HTTPS and register the passkey. Check Traefik
+   logs if certificate issuance fails.
 
-   ```bash
-   ./scripts/bootstrap.sh
-   ```
-
-   Traefik obtains and renews Let's Encrypt certificates automatically. Port 80
-   must remain reachable for renewal; other HTTP traffic redirects to HTTPS.
-4. Open `https://<AUTH_DOMAIN>/login/setup`, create your account and passkey,
-   then grant it Miootz admin access:
-
-   ```bash
-   ./scripts/bootstrap.sh --add-to-admins yourname
-   ```
-
-5. Open `https://<APP_DOMAIN>` and check the proxy logs for certificate errors:
-
-   ```bash
-   docker compose --env-file .env -f docker-compose.yml logs --tail=100 traefik
-   ```
+Existing installations should follow the
+[Pocket ID transition and rollback procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id)
+before deploying v2.
 
 #### Stop, restart, and update
 
@@ -196,10 +177,9 @@ docker compose --env-file .env -f docker-compose.yml up -d
 ```
 
 Before updates, stop the stack and back up the application and audit databases,
-Pocket ID data, `.env` (including its encryption key), and the `traefik_acme`
-Docker volume to protected storage outside the server. Verify where both SQLite
-files actually live: the example's relative database URL may resolve inside the
-API container rather than the `data/` mount. See the database path check in
+`.env`, and the `traefik_acme` Docker volume to protected
+storage outside the server. Verify where both SQLite files actually live.
+See the database path check in
 [Production import](#production-import) and the [deployment guide](docs/DEPLOYMENT.md).
 Do not run `docker compose down -v`: it deletes
 certificate storage and other Compose-managed volumes. The Docker volume name
@@ -213,12 +193,15 @@ docker compose --env-file .env -f docker-compose.yml pull
 docker compose --env-file .env -f docker-compose.yml up -d --build
 ```
 
+During migration from Pocket ID, include `--profile transition` in each
+Compose command. See the [transition procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id).
+
 See [production HTTPS setup and troubleshooting](INITIAL_SETUP.md#production-https-lets-encrypt)
 for DNS, firewall, and Cloudflare proxy requirements.
 
 ### Docker Development
 
-To run the full infrastructure stack locally (Traefik, Pocket ID, API, frontend):
+To run the local stack with Traefik, the API and the frontend:
 
 ```bash
 docker compose --env-file .env.dev -f docker-compose.dev.yml up -d
@@ -226,10 +209,9 @@ docker compose --env-file .env.dev -f docker-compose.dev.yml up -d
 
 - **Frontend**: `https://${APP_DOMAIN}:8443` (dev) / `https://${APP_DOMAIN}` (prod)
 - **API**: `https://${API_DOMAIN}:8443` (dev) / `https://${API_DOMAIN}` (prod)
-- **Pocket ID**: `https://${AUTH_DOMAIN}:8443` (dev) / `https://${AUTH_DOMAIN}` (prod)
 
 Hostnames are read from `.env` / `.env.dev`. For local development, point
-`app`/`api`/`auth` at `127.0.0.1` via `/etc/hosts` (or local DNS). The Traefik
+`app`/`api` at `127.0.0.1` via `/etc/hosts` (or local DNS). The Traefik
 configuration lives in the `docker/` directory.
 
 ## Import spreadsheet history
@@ -275,11 +257,11 @@ Back up an existing target first. The importer commits before it reports the
 matching imported records and can replace manual edits; they do not remove
 nights or matches omitted from the workbook.
 
-To connect an existing Pocket ID account to its historical player, add
-`--link-pocket-id 'PLAYER=UUID'` for each account, using the exact roster name
-and the verified Pocket ID user UUID. Unlinked players need an invite linked to
-their imported user to claim their history;
-signing in separately can create another user.
+Invite each imported player from their existing player record so their passkey
+is linked to their history. For administrators use the server
+[recovery command](INITIAL_SETUP.md#starting-and-recovering-accounts) with their
+player ID. During a Pocket ID transition, the importer also
+accepts `--link-pocket-id 'PLAYER=UUID'` for a verified legacy account.
 
 Use `--date-correction 'YYYY-MM-DD=YYYY-MM-DD'` to correct a workbook date and
 `--admin 'PLAYER'` to grant a player administrator access explicitly. Each flag
@@ -316,9 +298,10 @@ AUDIT_DATABASE_URL=sqlite+aiosqlite:////data/audit.db
 Then follow the [initial setup guide](INITIAL_SETUP.md) to start the stack.
 
 Compose mounts host `./data` at `/data` in the API container. The example's
-relative database URL instead resolves under `/app/data` in the container, which
-is not that mount. For an existing deployment, do not change its URLs or recreate
-the container until you have located and backed up both databases. Check the
+database URLs use that mount. Older relative database URLs can resolve under
+`/app/data` in the container. For an existing deployment, do not change its
+URLs or recreate the container until you have located and backed up both
+databases. Check the
 paths used by the running API:
 
 ```bash

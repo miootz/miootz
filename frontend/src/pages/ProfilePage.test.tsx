@@ -79,12 +79,10 @@ it("groups position controls and account settings with the player", async () => 
   expect(card.getByLabelText("Secondary position")).toBeInTheDocument();
   expect(card.queryByRole("heading", { name: "Your attendance history" })).not.toBeInTheDocument();
 
-  const accountSettings = card.getByRole("link", { name: /Account settings/ });
-  expect(accountSettings).toHaveTextContent("Account settings");
-  expect(accountSettings).toHaveAttribute("href", "https://auth.example.test/settings/account");
-  expect(accountSettings).toHaveAttribute("target", "_blank");
-  expect(accountSettings).toHaveAttribute("rel", "noopener noreferrer");
-  expect(accountSettings.parentElement).not.toContainElement(card.getByLabelText("Primary position"));
+  const accountSettings = card.getByRole("button", { name: /Account settings/ });
+  expect(accountSettings).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(accountSettings);
+  expect(card.getByLabelText("Display name")).toBeInTheDocument();
 });
 
 it("finishes a local-only registration even when another device shares its push host", async () => {

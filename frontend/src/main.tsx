@@ -9,17 +9,12 @@ import { ToastProvider } from './context/ToastContext';
 import { UpdateChecker } from './components/UpdateChecker';
 import { DemoModeBar } from './components/DemoModeBar';
 import { applyThemeClass, readStoredTheme } from './theme/themeStorage';
-import { processOutbox } from './offline/outbox';
 import { demoRoom, shouldOpenDemoLobby } from './utils/demoRoom';
 
 if (shouldOpenDemoLobby()) {
   window.location.replace('/api/demo');
 } else {
   applyThemeClass(readStoredTheme());
-
-  window.addEventListener('online', () => {
-    void processOutbox();
-  });
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

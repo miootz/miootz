@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import secrets
+import time
 from typing import Any
 
 from fastapi import Request
@@ -8,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from app.core.config import settings
+from app.services.native_auth import COOKIE_NAME, resolve_session
 from app.core.database import async_session
 from app.core.timeutil import utcnow
 from app.models.invite import InviteToken
@@ -15,6 +19,7 @@ from app.models.user import User
 from app.services.pocket_id_jwt import validate_pocket_id_token
 from app.services.pocket_id_client import (
     SignupAuditUnavailable,
+    _fetch_user_by_id,
     get_redeemed_signup_token,
     get_user_by_id,
 )
@@ -25,8 +30,7 @@ logger = logging.getLogger(__name__)
 async def _sync_sso_data(user: User, pocket_id_sub: str) -> None:
     """Sync SSO data from Pocket ID admin API into the local DB.
 
-    Called synchronously on JIT provisioning and as a throttled background
-    refresh on subsequent auth.
+    Only refresh profiles still waiting for migration.
     """
     try:
         async with async_session() as db:
@@ -45,7 +49,7 @@ async def _sync_sso_data(user: User, pocket_id_sub: str) -> None:
             )
             # Re-fetch the user row to avoid stale-state writes
             fresh = await db.get(User, user.id)
-            if fresh is None:
+            if fresh is None or fresh.has_passkey:
                 return
             changed = (
                 fresh.sso_display_name != display_name
@@ -103,7 +107,9 @@ async def _resolve_user_by_pocket_id_sub(
     return result.scalar_one_or_none()
 
 
-async def _link_existing_user_via_invite(db: AsyncSession, pocket_id_sub: str) -> User | None:
+async def _link_existing_user_via_invite(
+    db: AsyncSession, pocket_id_sub: str
+) -> User | None:
     """Link the player recorded for a signup token Pocket ID issued to this subject."""
     pending = select(InviteToken.token).where(
         InviteToken.user_id.is_not(None), InviteToken.used.is_(False)
@@ -129,16 +135,23 @@ async def _link_existing_user_via_invite(db: AsyncSession, pocket_id_sub: str) -
     if not invite.used:
         player = await db.scalar(
             update(User)
-            .where(User.id == invite.user_id, User.pocket_id_sub.is_(None))
+            .where(
+                User.id == invite.user_id,
+                User.pocket_id_sub.is_(None),
+                User.webauthn_user_handle.is_(None),
+                User.disabled_at.is_(None),
+            )
             .values(
                 pocket_id_sub=pocket_id_sub,
                 sso_display_name=sso_user.get("displayName") or User.sso_display_name,
                 sso_preferred_username=(
-                    sso_user.get("preferredUsername") or sso_user.get("username")
+                    sso_user.get("preferredUsername")
+                    or sso_user.get("username")
                     or User.sso_preferred_username
                 ),
                 sso_groups=[
-                    group["name"] for group in sso_user.get("userGroups", [])
+                    group["name"]
+                    for group in sso_user.get("userGroups", [])
                     if isinstance(group, dict) and isinstance(group.get("name"), str)
                 ],
                 sso_synced_at=utcnow(),
@@ -148,80 +161,21 @@ async def _link_existing_user_via_invite(db: AsyncSession, pocket_id_sub: str) -
     if player is None:
         player = await _resolve_user_by_pocket_id_sub(db, pocket_id_sub)
         if player is None:
-            raise ValueError("This invite has already been claimed. Contact a Miootz admin.")
+            raise ValueError(
+                "This invite has already been claimed. Contact a Miootz admin."
+            )
         return player
 
     invite.used = True
     invite.pocket_id_user_id = pocket_id_sub
-    logger.info("Linked existing player %d through a redeemed Pocket ID invite", player.id)
+    logger.info(
+        "Linked existing player %d through a redeemed Pocket ID invite", player.id
+    )
     return player
 
 
-async def _jit_provision_user(db: AsyncSession, claims: dict) -> User:
-    """Create a DB user from Pocket ID JWT claims.
-
-    Group-gated: the user must be in at least one Pocket ID group (e.g. 'members').
-    Groups are fetched from the Pocket ID admin API (not from the JWT,
-    which may not include the groups claim).
-    """
-    pocket_id_sub = claims.get("sub", "")
-
-    # Fetch SSO data from Pocket ID admin API (synchronous on first auth)
-    sso_user = await get_user_by_id(pocket_id_sub)
-    display_name: str | None = None
-    preferred_username: str | None = None
-    groups: list[str] = []
-    if sso_user is not None:
-        user_groups = sso_user.get("userGroups", [])
-        groups = [
-            g["name"]
-            for g in user_groups
-            if isinstance(g, dict) and isinstance(g.get("name"), str)
-        ]
-        display_name = sso_user.get("displayName")
-        preferred_username = sso_user.get("preferredUsername") or sso_user.get(
-            "username"
-        )
-
-    # Gate: user must belong to at least one group
-    if not groups:
-        logger.warning(
-            "JIT provisioning rejected: user has no Pocket ID groups (sub=%r)",
-            pocket_id_sub,
-        )
-        raise ValueError(
-            "Your Pocket ID account is not a member of any group. "
-            "Contact an admin to be added."
-        )
-
-    # Create user
-    user = User(
-        pocket_id_sub=pocket_id_sub,
-        sso_display_name=display_name,
-        sso_preferred_username=preferred_username,
-        sso_groups=groups if groups else None,
-    )
-    db.add(user)
-    await db.flush()
-    await db.refresh(user)
-
-    logger.info(
-        "JIT provisioned user from Pocket ID token (sub=%r, display_name=%r, groups=%r)",
-        pocket_id_sub,
-        display_name,
-        groups,
-    )
-    return user
-
-
-async def _resolve_or_create_user(db: AsyncSession, claims: dict) -> User:
-    """Resolve an existing user or create/link one from Pocket ID claims.
-
-    Order:
-    1. Look up by pocket_id_sub (already linked user).
-    2. Try to link to existing user via invite token.
-    3. Fall back to JIT provisioning (group-gated).
-    """
+async def _resolve_legacy_user(db: AsyncSession, claims: dict) -> User:
+    """Only existing players and verified outstanding v1 invites may migrate."""
     pocket_id_sub = claims.get("sub", "")
 
     # 1. Already linked
@@ -234,15 +188,27 @@ async def _resolve_or_create_user(db: AsyncSession, claims: dict) -> User:
     if linked_user:
         return linked_user
 
-    # 3. JIT provision (group-gated fallback)
-    return await _jit_provision_user(db, claims)
+    raise ValueError("No matching player. Ask an admin for a Miootz invite.")
 
 
 #: Routes reachable without any authentication. Everything else is denied by
-#: default (401) unless a valid Pocket ID token resolves a user. Keep this
+#: default (401) unless a session resolves a user. Keep this
 #: list minimal — guest claim and signup hold routes validate their own tokens.
 _PUBLIC_EXACT_PATHS = frozenset(
-    {"/health", "/docs", "/openapi.json", "/redoc", "/invites/status"}
+    {
+        "/health",
+        "/docs",
+        "/openapi.json",
+        "/redoc",
+        "/invites/status",
+        "/auth/config",
+        "/auth/migration/nonce",
+        "/auth/register/options",
+        "/auth/register/verify",
+        "/auth/login/options",
+        "/auth/login/verify",
+        "/auth/link/preview",
+    }
 )
 _PUBLIC_PATH_PREFIXES = (
     "/meetups/plus-one/",  # guest claim preview — claim_token is the capability
@@ -253,31 +219,83 @@ _PUBLIC_PATH_PREFIXES = (
 _SSE_TOKEN_QUERY_SUFFIXES = ("/data/events", "/chat/events")
 
 
-class PocketIdAuthMiddleware(BaseHTTPMiddleware):
-    """
-    Authenticate requests using Pocket ID OIDC JWT tokens (default-deny).
+def legacy_route_allowed(path: str) -> bool:
+    # Pocket ID users must finish migration before accessing application data.
+    return settings.AUTH_MODE == "demo" or path in {
+        "/me",
+        "/auth/register/options",
+        "/auth/register/verify",
+    }
 
-    The frontend authenticates with Pocket ID and receives an access token.
-    The frontend sends this token to the backend in the Authorization header
-    (or as `?access_token=` on SSE endpoints, where EventSource cannot set
-    headers). The token is validated against Pocket ID's JWKS endpoint.
 
-    Requests without a valid token receive 401 unless the path is in the
-    public allowlist below. Endpoints may still perform their own
-    authorization checks (ownership, admin) on top of `request.state.user`.
+async def _verify_migration(request: Request, claims: dict) -> bool:
+    nonce = request.cookies.get("miootz_migration")
+    signed = claims.get("nonce")
+    issued = claims.get("iat")
+    if not (
+        nonce
+        and isinstance(signed, str)
+        and signed.isascii()
+        and nonce.isascii()
+        and secrets.compare_digest(nonce, signed)
+        and isinstance(issued, (float, int))
+        and -30 <= time.time() - issued <= 300
+    ):
+        return False
+    account = await _fetch_user_by_id(claims["sub"])
+    if not account or account.get("disabled") or account.get("id") != claims["sub"]:
+        return False
+    request.state.migration_admin = any(
+        isinstance(group, dict) and group.get("name") == "admins"
+        for group in account.get("userGroups") or []
+    )
+    return True
 
-    On first auth, the user is resolved by:
-    1. Looking up by pocket_id_sub (existing linked user).
-    2. Linking to a pre-existing user via invite token.
-    3. JIT provisioning (group-gated fallback for direct Pocket ID signups).
-    """
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    """Default-deny. Only the demo and opt-in transition accept bearer tokens."""
 
     async def dispatch(self, request: Request, call_next) -> Any:
         request.state.user = None
         request.state.is_admin = False
         request.state.auth_groups = []
-
+        request.state.session_id = None
+        request.state.migration_verified = False
+        request.state.migration_admin = False
         path = request.url.path
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        if settings.AUTH_MODE != "demo":
+            if request.method not in {"GET", "HEAD"} and (
+                COOKIE_NAME in request.cookies or path.startswith("/auth/")
+            ):
+                if (
+                    request.headers.get("origin") != settings.PUBLIC_APP_URL.rstrip("/")
+                    or request.headers.get("x-miootz") != "1"
+                ):
+                    return JSONResponse(
+                        {"detail": "Invalid request origin or missing header"},
+                        status_code=403,
+                    )
+            if COOKIE_NAME in request.cookies:
+                async with async_session() as db:
+                    user = await resolve_session(db, request)
+                if user:
+                    if request.headers.get("x-miootz-user", str(user.id)) != str(
+                        user.id
+                    ):
+                        return JSONResponse(
+                            {"detail": "Account changed. Reload to continue."},
+                            status_code=409,
+                        )
+                    request.state.user = user
+                    request.state.is_admin = user.is_admin
+                    request.state.sso_display_name = user.display_name
+                    request.state.auth_groups = (
+                        ["members", "admins"] if user.is_admin else ["members"]
+                    )
+                    return await call_next(request)
+
         is_public = (
             path in _PUBLIC_EXACT_PATHS
             or path.startswith(_PUBLIC_PATH_PREFIXES)
@@ -294,7 +312,24 @@ class PocketIdAuthMiddleware(BaseHTTPMiddleware):
         elif path.endswith(_SSE_TOKEN_QUERY_SUFFIXES):
             token = request.query_params.get("access_token", "").strip()
 
-        claims = await validate_pocket_id_token(token) if token else None
+        claims = None
+        if token and settings.AUTH_MODE != "native" and legacy_route_allowed(path):
+            claims = await validate_pocket_id_token(token)
+            if claims and not claims.get("sub"):
+                claims = None
+            if (
+                claims
+                and settings.AUTH_MODE == "transition"
+                and path.startswith("/auth/register/")
+            ):
+                request.state.migration_verified = await _verify_migration(
+                    request, claims
+                )
+                if not request.state.migration_verified:
+                    return JSONResponse(
+                        {"detail": "Sign in again with Pocket ID to migrate."},
+                        status_code=403,
+                    )
 
         if claims is None:
             if is_public:
@@ -305,17 +340,23 @@ class PocketIdAuthMiddleware(BaseHTTPMiddleware):
 
         async with async_session() as db:
             try:
-                user = await _resolve_or_create_user(db, claims)
+                user = await _resolve_legacy_user(db, claims)
+                if user.disabled_at or user.has_passkey:
+                    return JSONResponse(
+                        {"detail": "Use your Miootz passkey or contact an admin."},
+                        status_code=403,
+                    )
                 await db.commit()
                 await db.refresh(user)
             except SignupAuditUnavailable:
                 logger.warning("Pocket ID signup verification unavailable")
                 return JSONResponse(
                     status_code=503,
-                    content={"detail": "Could not verify your Pocket ID signup. Try again shortly."},
+                    content={
+                        "detail": "Could not verify your Pocket ID signup. Try again shortly."
+                    },
                 )
             except ValueError as e:
-                # JIT provisioning rejected (no groups)
                 logger.info("Auth rejected: %s", e)
                 return JSONResponse(
                     status_code=403,
@@ -323,6 +364,11 @@ class PocketIdAuthMiddleware(BaseHTTPMiddleware):
                 )
 
             if user is not None:
+                if request.headers.get("x-miootz-user", str(user.id)) != str(user.id):
+                    return JSONResponse(
+                        {"detail": "Account changed. Reload to continue."},
+                        status_code=409,
+                    )
                 request.state.user = user
 
                 # Use cached SSO data from DB (always available, never blocks)

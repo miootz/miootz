@@ -4,36 +4,30 @@ import { patchMyProfile, type MeResponse } from '../api/meApi';
 import { apiBase } from '../api/client';
 import { roomPath, roomStorageKey } from '../utils/demoRoom';
 import { startDemoActivity } from '../utils/demoActivity';
-import { cacheDelete, cacheGet, cachePut } from '../offline/db';
+import { cacheDelete, cacheGet, cachePut, clearCachedData } from '../offline/db';
 import { CACHE_PROFILE_ME } from '../offline/cacheKeys';
 import { consumeReturnPath } from './returnPath';
 import { AuthContext, type AuthState } from './auth-context';
 import type { OidcTokens } from './pocketIdOidc';
-import {
-  authorize,
-  handleCallback,
-  logout as oidcLogout,
-  refreshTokens as oidcRefreshTokens,
-} from './pocketIdOidc';
+import { authorize, handleCallback, logout as oidcLogout, refreshTokens } from './pocketIdOidc';
+import { processOutbox } from '../offline/outbox';
+import { getMigrationNonce, nativeLogout, signInWithPasskey } from './nativePasskeys';
 
 const SESSION_REJECTED = 'Miootz could not verify this sign-in. Please sign in again.';
-/** Refresh this long before expiry so a long live session never hits a 401. */
 const REFRESH_BUFFER_MS = 60_000;
 
 function loadTokens(): OidcTokens | null {
   try {
     const raw = localStorage.getItem(roomStorageKey('miootz_tokens'));
-    if (!raw) return null;
-    const t = JSON.parse(raw) as OidcTokens;
-    return t;
+    return raw ? JSON.parse(raw) as OidcTokens : null;
   } catch {
     return null;
   }
 }
 
-function saveTokens(t: OidcTokens): void {
-  localStorage.setItem(roomStorageKey('miootz_tokens'), JSON.stringify(t));
-  if (t.idToken) localStorage.setItem(roomStorageKey('miootz_id_token'), t.idToken);
+function saveTokens(tokens: OidcTokens): void {
+  localStorage.setItem(roomStorageKey('miootz_tokens'), JSON.stringify(tokens));
+  if (tokens.idToken) localStorage.setItem(roomStorageKey('miootz_id_token'), tokens.idToken);
 }
 
 function clearTokens(): void {
@@ -41,95 +35,79 @@ function clearTokens(): void {
   localStorage.removeItem(roomStorageKey('miootz_id_token'));
 }
 
-/** Build fetch headers with Bearer token. */
 export function authHeaders(tokens: OidcTokens | null): Record<string, string> {
-  if (tokens?.accessToken) {
-    return { Authorization: `Bearer ${tokens.accessToken}` };
+  return tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {};
+}
+
+async function prepareUserCache(userId: number): Promise<void> {
+  const ownerKey = roomStorageKey('miootz_cache_owner');
+  if (localStorage.getItem(ownerKey) !== String(userId)) {
+    await clearCachedData().catch(() => {});
+    localStorage.setItem(ownerKey, String(userId));
   }
-  return {};
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [me, setMe] = useState<AuthState['me']>(null);
+  const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tokens, setTokens] = useState<OidcTokens | null>(null);
+  const [authMode, setAuthMode] = useState<'native' | 'transition' | 'demo'>(
+    import.meta.env.VITE_DEMO === '1' ? 'demo' : 'native',
+  );
   const isCallback = useMatch('/auth/callback') !== null;
   const navigate = useNavigate();
   const initialized = useRef(false);
-  // One in-flight refresh at a time: concurrent callers share the same
-  // promise, so a rotating refresh token cannot be consumed twice and the
-  // loser's catch cannot wipe a session the winner just renewed.
-  const refreshInFlight = useRef<Promise<OidcTokens | null> | null>(null);
   const refreshTimer = useRef<number | null>(null);
-  const tryRefreshRef = useRef<((t: OidcTokens) => Promise<OidcTokens | null>) | null>(null);
+  const refreshInFlight = useRef<Promise<OidcTokens | null> | null>(null);
+  const tryRefreshRef = useRef<((tokens: OidcTokens) => Promise<OidcTokens | null>) | null>(null);
 
-  const fetchMeWithAuth = useCallback(
-    async (t: OidcTokens | null): Promise<MeResponse | null> => {
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      if (t?.accessToken) {
-        headers.Authorization = `Bearer ${t.accessToken}`;
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8_000);
-      const r = await fetch(
-        `${apiBase()}/me`,
-        { headers, signal: controller.signal },
-      ).finally(() => clearTimeout(timer));
-      if (r.status === 401) return null;
-      if (r.status === 403) {
-        const j = (await r.json().catch(() => ({}))) as { detail?: string };
-        throw new Error(j.detail || 'Access denied. You need an active invite to use this app.');
-      }
-      if (!r.ok) {
-        const j = (await r.json().catch(() => ({}))) as { detail?: string };
-        throw new Error(j.detail || `HTTP ${r.status}`);
-      }
-      return r.json();
-    },
-    [],
-  );
-
-  const scheduleRefresh = useCallback((t: OidcTokens) => {
-    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-    const delay = Math.max(t.expiresAt - Date.now() - REFRESH_BUFFER_MS, 5_000);
-    refreshTimer.current = window.setTimeout(
-      () => void tryRefreshRef.current?.(t),
-      delay,
-    );
+  const fetchMeWithAuth = useCallback(async (current: OidcTokens | null): Promise<MeResponse | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    const response = await fetch(`${apiBase()}/me`, {
+      headers: { Accept: 'application/json', ...authHeaders(current) },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    if (response.status === 401) return null;
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({})) as { detail?: string };
+      throw new Error(body.detail || `HTTP ${response.status}`);
+    }
+    return response.json() as Promise<MeResponse>;
   }, []);
 
-  const tryRefreshTokens = useCallback(
-    async (oldTokens: OidcTokens): Promise<OidcTokens | null> => {
-      if (refreshInFlight.current) return refreshInFlight.current;
-      const p = (async () => {
-        try {
-          const newTokens = await oidcRefreshTokens(oldTokens.refreshToken);
-          setTokens(newTokens);
-          saveTokens(newTokens);
-          scheduleRefresh(newTokens);
-          return newTokens;
-        } catch {
-          clearTokens();
-          setTokens(null);
-          return null;
-        } finally {
-          refreshInFlight.current = null;
-        }
-      })();
-      refreshInFlight.current = p;
-      return p;
-    },
-    [scheduleRefresh],
-  );
+  const scheduleRefresh = useCallback((current: OidcTokens) => {
+    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+    const delay = Math.max(current.expiresAt - Date.now() - REFRESH_BUFFER_MS, 5_000);
+    refreshTimer.current = window.setTimeout(() => void tryRefreshRef.current?.(current), delay);
+  }, []);
+
+  const tryRefreshTokens = useCallback(async (old: OidcTokens): Promise<OidcTokens | null> => {
+    if (refreshInFlight.current) return refreshInFlight.current;
+    const pending = (async () => {
+      try {
+        const updated = await refreshTokens(old.refreshToken);
+        setTokens(updated);
+        saveTokens(updated);
+        scheduleRefresh(updated);
+        return updated;
+      } catch {
+        clearTokens();
+        setTokens(null);
+        return null;
+      } finally {
+        refreshInFlight.current = null;
+      }
+    })();
+    refreshInFlight.current = pending;
+    return pending;
+  }, [scheduleRefresh]);
   tryRefreshRef.current = tryRefreshTokens;
 
-  useEffect(
-    () => () => {
-      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-    },
-    [],
-  );
+  useEffect(() => () => {
+    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+  }, []);
 
   useEffect(() => {
     if (!me || !tokens?.accessToken) return;
@@ -137,98 +115,164 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [me, tokens?.accessToken]);
 
   useEffect(() => {
-    if (me && !error) void cachePut(CACHE_PROFILE_ME, me).catch(() => {});
+    if (!me || error) return;
+    let cancelled = false;
+    const ownerKey = roomStorageKey('miootz_cache_owner');
+    const owner = localStorage.getItem(ownerKey);
+    void (async () => {
+      if (owner && owner !== String(me.user.id)) await clearCachedData();
+      if (cancelled) return;
+      localStorage.setItem(ownerKey, String(me.user.id));
+      await cachePut(CACHE_PROFILE_ME, me);
+      if (navigator.onLine) await processOutbox(me.user.id);
+    })().catch(() => {});
+    const online = () => { void processOutbox(me.user.id); };
+    window.addEventListener('online', online);
+    return () => { cancelled = true; window.removeEventListener('online', online); };
   }, [me, error]);
+
+  useEffect(() => {
+    const expired = () => {
+      clearTokens();
+      setTokens(null);
+      setMe(null);
+      setError('Your session expired. Please sign in again.');
+      void clearCachedData().catch(() => {});
+      localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
+    };
+    window.addEventListener('miootz-auth-expired', expired);
+    return () => window.removeEventListener('miootz-auth-expired', expired);
+  }, []);
 
   const savePosition = useCallback<AuthState['savePosition']>(async (field, value) => {
     if (!me) return;
     await patchMyProfile({ [field]: value });
-    setMe((current) => {
-      if (current?.user.id !== me.user.id || current.user.pocket_id_sub !== me.user.pocket_id_sub) {
-        return current;
-      }
-      return { ...current, user: { ...current.user, [field]: value } };
-    });
+    setMe((current) => current?.user.id === me.user.id
+      ? { ...current, user: { ...current.user, [field]: value } }
+      : current);
   }, [me]);
 
   const refresh = useCallback(async () => {
-    if (!tokens) return;
     setError(null);
     setLoading(true);
     try {
-      let currentTokens = tokens;
-
-      // If token is expired or about to expire, refresh
-      if (Date.now() >= currentTokens.expiresAt) {
-        const refreshed = await tryRefreshTokens(currentTokens);
-        if (!refreshed) {
-          setError('Session expired. Please sign in again.');
-          setMe(null);
-          setLoading(false);
-          return;
-        }
-        currentTokens = refreshed;
-      }
-
-      const data = await fetchMeWithAuth(currentTokens);
+      let current = tokens;
+      if (current && Date.now() >= current.expiresAt) current = await tryRefreshTokens(current);
+      const data = await fetchMeWithAuth(current);
+      if (data) await prepareUserCache(data.user.id);
       setMe(data);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Failed to load profile';
-      // Try cached profile
-      const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME);
-      const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-      if (cached?.data) {
+      const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME).catch(() => undefined);
+      if (!navigator.onLine && cached?.data) {
         setMe(cached.data);
-        setError(offline ? 'Offline — showing saved profile.' : msg);
+        setError('Offline — showing saved profile.');
       } else {
-        setError(msg);
         setMe(null);
+        setError(e instanceof Error ? e.message : 'Failed to load profile');
       }
     } finally {
       setLoading(false);
     }
   }, [tokens, fetchMeWithAuth, tryRefreshTokens]);
 
-  const login = useCallback(async () => {
+  const activateNative = useCallback(async () => {
     clearTokens();
-    setMe(null);
+    sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
     setTokens(null);
+    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+    const data = await fetchMeWithAuth(null);
+    if (!data) throw new Error(SESSION_REJECTED);
+    await prepareUserCache(data.user.id);
+    setMe(data);
+    setError(null);
+  }, [fetchMeWithAuth]);
+
+  const login = useCallback(async () => {
     setError(null);
     if (import.meta.env.VITE_DEMO === '1') {
       window.location.replace(roomPath('/api/demo'));
       return;
     }
     try {
-      await authorize();
+      await signInWithPasskey();
+      await activateNative();
+      void navigate(consumeReturnPath(), { replace: true });
     } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to sign in');
+    }
+  }, [activateNative, navigate]);
+
+  const loginLegacy = useCallback(async () => {
+    setError(null);
+    try {
+      const { nonce } = await getMigrationNonce();
+      const returnKey = roomStorageKey('miootz_return_path');
+      if (!sessionStorage.getItem(returnKey)) {
+        sessionStorage.setItem(returnKey, window.location.pathname + window.location.search + window.location.hash);
+      }
+      sessionStorage.setItem(roomStorageKey('miootz_migration_ready'), '1');
+      await authorize(nonce);
+    } catch (e) {
+      sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
       setError(e instanceof Error ? e.message : 'Failed to start sign-in');
-      setLoading(false);
     }
   }, []);
 
   const logout = useCallback(async () => {
-    clearTokens();
-    setMe(null);
-    setTokens(null);
-    if (import.meta.env.VITE_DEMO === '1') {
-      window.location.replace(roomPath('/api/demo'));
-      return;
+    const currentTokens = tokens;
+    if (currentTokens && import.meta.env.VITE_DEMO !== '1') {
+      await oidcLogout();
+    } else if (import.meta.env.VITE_DEMO !== '1') {
+      let pushEndpoint: string | undefined;
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        pushEndpoint = (await registration?.pushManager?.getSubscription())?.endpoint;
+      } catch {
+        // Session sign-out must still work when push is unavailable.
+      }
+      await nativeLogout(pushEndpoint);
     }
-    await oidcLogout();
-  }, []);
+    clearTokens();
+    setTokens(null);
+    setMe(null);
+    setError(null);
+    await clearCachedData().catch(() => {});
+    localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
+    if (import.meta.env.VITE_DEMO === '1') window.location.replace(roomPath('/api/demo'));
+  }, [tokens]);
 
-  // ── Initialization: handle callback or restore session ──────────────────
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
-
     const init = async () => {
+      let initialMode: 'native' | 'transition' | 'demo' = import.meta.env.VITE_DEMO === '1' ? 'demo' : 'native';
+      if (import.meta.env.VITE_DEMO !== '1') {
+        try {
+          const config = await fetch(`${apiBase()}/auth/config`, { headers: { Accept: 'application/json' } });
+          if (config.ok) {
+            const body = await config.json() as { auth_mode?: 'native' | 'transition' | 'demo' };
+            if (body.auth_mode) {
+              initialMode = body.auth_mode;
+              setAuthMode(body.auth_mode);
+              if (body.auth_mode === 'native') {
+                clearTokens();
+                sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
+              }
+            }
+          }
+        } catch { /* The session request reports connectivity errors. */ }
+      }
+      if (isCallback && initialMode !== 'transition') {
+        setLoading(false);
+        void navigate('/', { replace: true });
+        return;
+      }
       if (isCallback) {
         try {
           const newTokens = await handleCallback();
-          // Finish the session before the protected route can start another sign-in.
           const data = await fetchMeWithAuth(newTokens);
           if (!data) throw new Error(SESSION_REJECTED);
+          await prepareUserCache(data.user.id);
           saveTokens(newTokens);
           setTokens(newTokens);
           setMe(data);
@@ -243,68 +287,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // Restore from local storage
-      const storedTokens = loadTokens();
-      if (storedTokens) {
-        setTokens(storedTokens);
-
-        // If expired, try refresh
-        let tokensToUse = storedTokens;
-        if (Date.now() >= storedTokens.expiresAt) {
-          const refreshed = await tryRefreshTokens(storedTokens);
-          if (!refreshed) {
-            // Refresh failed — clear stale cache so RequireAuth redirects to login
-            await cacheDelete(CACHE_PROFILE_ME).catch(() => {});
-            setLoading(false);
-            return;
-          }
-          tokensToUse = refreshed;
+      try {
+        let stored = loadTokens();
+        if (stored && Date.now() >= stored.expiresAt) stored = await tryRefreshTokens(stored);
+        if (stored) {
+          setTokens(stored);
+          scheduleRefresh(stored);
         }
-        // Keep the meetup alive past the access-token lifetime (finding 5).
-        scheduleRefresh(tokensToUse);
-
-        try {
-          const data = await fetchMeWithAuth(tokensToUse);
-          setMe(data);
-          if (!data) {
-            clearTokens();
-            setTokens(null);
-            if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-            setError(SESSION_REJECTED);
-            await cacheDelete(CACHE_PROFILE_ME).catch(() => {});
-          }
-        } catch {
-          const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-          if (offline) {
-            const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME);
-            if (cached?.data) {
-              setMe(cached.data);
-              setError('Offline — showing saved profile.');
-            } else {
-              setError('Offline');
-            }
-          } else {
-            // Online but /me failed — token likely invalid. Clear stale cache
-            // so RequireAuth redirects to login rather than showing stale data.
-            await cacheDelete(CACHE_PROFILE_ME).catch(() => {});
-            setError('Session expired. Please sign in again.');
-          }
+        const data = await fetchMeWithAuth(stored);
+        if (data) await prepareUserCache(data.user.id);
+        setMe(data);
+        if (!data) {
+          const key = roomStorageKey('miootz_after_logout');
+          const pending = sessionStorage.getItem(key);
+          sessionStorage.removeItem(key);
+          if (pending?.startsWith('/welcome#t=')) void navigate(pending, { replace: true });
         }
-      } else {
-        // No tokens — user needs to log in. Don't show stale cached profile.
+        if (!data && stored) {
+          clearTokens();
+          setTokens(null);
+          await cacheDelete(CACHE_PROFILE_ME).catch(() => {});
+        }
+      } catch (e) {
+        const cached = await cacheGet<MeResponse>(CACHE_PROFILE_ME).catch(() => undefined);
+        if (!navigator.onLine && cached?.data) {
+          setMe(cached.data);
+          setError('Offline — showing saved profile.');
+        } else {
+          setError(e instanceof Error ? e.message : 'Failed to load profile');
+        }
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
-
     void init();
   }, [isCallback, navigate, fetchMeWithAuth, tryRefreshTokens, scheduleRefresh]);
 
   const value = useMemo(
-    () => ({ me, loading, error, tokens, refresh, savePosition, login, logout }),
-    [me, loading, error, tokens, refresh, savePosition, login, logout],
+    () => ({ me, loading, error, tokens, authMode, refresh, savePosition, login, loginLegacy, activateNative, logout }),
+    [me, loading, error, tokens, authMode, refresh, savePosition, login, loginLegacy, activateNative, logout],
   );
-
-  return (
-    <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

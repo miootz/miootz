@@ -23,6 +23,7 @@ interface MiootzOfflineSchema extends DBSchema {
 export type OutboxChat = {
   id: string;
   type: 'chat';
+  userId: number;
   meetupId: string;
   message: string;
   createdAt: number;
@@ -31,6 +32,7 @@ export type OutboxChat = {
 export type OutboxRating = {
   id: string;
   type: 'rating';
+  userId: number;
   meetupId: number;
   rateeId: number;
   score: number;
@@ -78,4 +80,9 @@ export async function cacheGet<T>(key: string): Promise<CacheEnvelope<T> | undef
 export async function cacheDelete(key: string): Promise<void> {
   const db = await getOfflineDb();
   await db.delete('cache', key);
+}
+
+export async function clearCachedData(): Promise<void> {
+  const db = await getOfflineDb();
+  await db.clear('cache');
 }

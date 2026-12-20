@@ -206,7 +206,7 @@ async def test_admin_player_history(monkeypatch):
         from app.api import users as users_api
 
         monkeypatch.setattr(users_api, "get_user_statistics", unexpected_work)
-        monkeypatch.setattr(users_api, "_enrich", unexpected_work)
+        monkeypatch.setattr(users_api, "_user_out", unexpected_work)
         compact = await ac.get(
             f"/users/{user_id}/history?limit=1&offset=1&history_only=1",
             headers={"Authorization": "Bearer admintoken"},

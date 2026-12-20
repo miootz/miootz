@@ -5,7 +5,8 @@ export type Specialty = "ATT" | "MID" | "DEF" | "GK";
 
 export interface MeUser {
     id: number;
-    pocket_id_sub: string;
+    pocket_id_sub: string | null;
+    has_passkey?: boolean;
     display_name?: string | null;
     avatar_url?: string | null;
     calculated_skill?: number | null;
@@ -18,6 +19,7 @@ export interface MeResponse {
     user: MeUser;
     is_admin: boolean;
     auth_groups: string[];
+    auth_mode?: "native" | "transition" | "demo";
 }
 
 export interface UserStats {

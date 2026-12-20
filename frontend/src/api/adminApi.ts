@@ -300,6 +300,8 @@ export type AdminUserRow = {
   is_admin: boolean;
   pocket_id_sub: string | null;
   has_pocket_id: boolean;
+  has_passkey?: boolean;
+  disabled_at?: string | null;
 };
 
 export interface AdminUserUpdate {
@@ -312,6 +314,7 @@ export interface AdminUserUpdate {
   primary_specialty?: string | null;
   secondary_specialty?: string | null;
   is_admin?: boolean;
+  disabled?: boolean;
   display_name?: string | null;
 }
 
@@ -412,13 +415,12 @@ export async function adminDeleteUser(userId: number): Promise<{ message: string
 }
 
 export type AdminInviteRow = {
-  token: string;
-  first_name: string;
-  last_name: string;
+  user_id: number;
+  display_name: string;
+  purpose: 'invite' | 'recovery';
   created_at: string;
   expires_at: string;
   used: boolean;
-  invite_link: string;
 };
 
 export async function adminListInvites(options?: {

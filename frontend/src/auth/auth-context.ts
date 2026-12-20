@@ -10,6 +10,9 @@ export type AuthState = {
   refresh: () => Promise<void>;
   savePosition: (field: 'primary_specialty' | 'secondary_specialty', value: Specialty | null) => Promise<void>;
   login: () => Promise<void>;
+  loginLegacy?: () => Promise<void>;
+  activateNative?: () => Promise<void>;
+  authMode?: "native" | "transition" | "demo";
   logout: () => Promise<void>;
 };
 

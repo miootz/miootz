@@ -9,12 +9,14 @@ import pytest
 _root = Path(__file__).resolve().parents[2]
 
 # Writable SQLite path (must exist before the engine is created on first import).
-_db_path = _root / "data" / "pytest_miootz.db"
+os.environ["AUTH_MODE"] = "transition"  # legacy JWT fixtures. Native tests override this.
+_suffix = os.environ.get("MIOOTZ_TEST_DB_SUFFIX", "")
+_db_path = _root / "data" / f"pytest_miootz{_suffix}.db"
 _db_path.parent.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_db_path}"
 
 # Separate audit database for tests (same pattern as the main DB above).
-os.environ["AUDIT_DATABASE_URL"] = f"sqlite+aiosqlite:///{_root / 'data' / 'pytest_audit.db'}"
+os.environ["AUDIT_DATABASE_URL"] = f"sqlite+aiosqlite:///{_root / 'data' / f'pytest_audit{_suffix}.db'}"
 
 # Avoid background scheduler threads during pytest unless explicitly enabled.
 os.environ.setdefault("SCHEDULER_ENABLED", "false")
@@ -281,11 +283,34 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
-def _mock_pocket_id_signup_audit(monkeypatch):
+def _mock_pocket_id_signup_audit(monkeypatch, request):
     async def no_redeemed_token(_subject):
         return None
 
     monkeypatch.setattr("app.api.middleware.get_redeemed_signup_token", no_redeemed_token)
+    # Older API tests use fake bearer identities to exercise business routes.
+    # Native mode never consults this gate.
+    if not getattr(request.module, "REAL_AUTH_GATE", False):
+        from app.api import middleware
+        from app.models.user import User
+
+        async def fixture_user(db, claims):
+            sub = claims["sub"]
+            user = await middleware._resolve_user_by_pocket_id_sub(db, sub)
+            if user:
+                return user
+            profile = await middleware.get_user_by_id(sub)
+            if not profile or not profile.get("userGroups"):
+                raise ValueError("Unknown fixture account")
+            user = User(pocket_id_sub=sub, sso_display_name=profile.get("displayName"),
+                        sso_preferred_username=profile.get("username"),
+                        sso_groups=[g["name"] for g in profile["userGroups"]])
+            db.add(user)
+            await db.flush()
+            return user
+
+        monkeypatch.setattr(middleware, "legacy_route_allowed", lambda path: True)
+        monkeypatch.setattr(middleware, "_resolve_legacy_user", fixture_user)
 
 
 @pytest.fixture(autouse=True)
@@ -309,3 +334,24 @@ async def _finish_sso_syncs():
     from app.api.middleware import _pending_sso_syncs
 
     await asyncio.gather(*_pending_sso_syncs)
+
+
+@pytest.fixture
+def admin_session():
+    """Switch an API test client from the admin fixture to a verified session."""
+    async def activate(client):
+        from sqlalchemy import select
+        from app.core.config import settings
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services.native_auth import create_session
+
+        async with async_session() as db:
+            admin = await db.scalar(select(User).where(User.pocket_id_sub == "admin-uuid"))
+            admin.is_admin = True
+            _, token = await create_session(db, admin.id)
+            await db.commit()
+        client.cookies.set("miootz_session", token)
+        client.headers.update({"Origin": settings.PUBLIC_APP_URL.rstrip("/"), "X-Miootz": "1"})
+
+    return activate

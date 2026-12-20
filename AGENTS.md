@@ -1,117 +1,74 @@
 # Agent Instructions: Miootz
 
-Miootz is a self-hostable meetup/sports-league scheduler: FastAPI backend +
-React SPA frontend, authenticated by Pocket ID (OIDC, passkey-only), served
-behind Traefik with Web Push notifications.
+Miootz is a self-hostable sports meetup scheduler with a FastAPI backend,
+React SPA, native passkey authentication, SQLite, Traefik and Web Push.
 
 ## Architecture
 
-- **Backend**: FastAPI application located in `app/`.
-  - Entrypoint: `app/api/main.py`
-  - Database: SQLite (async via `aiosqlite`) with SQLAlchemy.
-  - Auth: `PocketIdAuthMiddleware` validates Pocket ID JWT tokens from the
-    `Authorization: Bearer` header. **Default-deny**: every route returns
-    `401` unless a valid token resolves a user, except a small explicit
-    allowlist in `app/api/middleware.py` (`/health`, `/docs`,
-    `/openapi.json`, `/redoc`, and the `/meetups/plus-one/` guest-claim
-    preview). Some live event streams accept the access token as a query
-    parameter because the browser's EventSource cannot send headers.
-  - JWT validation: `app/services/pocket_id_jwt.py` (RS256, JWKS caching).
-  - Pocket ID admin client: `app/services/pocket_id_client.py` (static API
-    key auth for signup tokens and SSO directory reads).
-- **Frontend**: React + TypeScript + Vite located in `frontend/`.
-  - Auth: OIDC authorization code flow with Pocket ID (PKCE S256).
-  - OIDC client: `frontend/src/auth/pocketIdOidc.ts`.
-  - Tokens stored in memory (React AuthContext state); access/refresh tokens
-    persisted in `localStorage` (`miootz_tokens`) to survive reloads/restarts.
-    PKCE verifier + OIDC state use `sessionStorage`. Trade-off:
-    `localStorage` tokens are readable by any XSS — acceptable for this
-    internal app, revisit if the threat model changes.
-  - Most API requests include `Authorization: Bearer <accessToken>` via
-    `apiFetch()` / `useApiFetch()`; EventSource uses a query token instead.
-- **Infrastructure**: Dockerized setup with Traefik and Pocket ID
-  (passkey-only OIDC). There is **no forward-auth proxy** — Pocket ID is the
-  OIDC issuer and the API validates its own bearer tokens.
-  - Hosts are **parameterized**: compose interpolates `${AUTH_DOMAIN}`,
-    `${API_DOMAIN}` and `${APP_DOMAIN}` from `.env` (prod) or `.env.dev`
-    (local dev). Do not hard-code hostnames in compose files.
-  - Invite flow: admin creates a signup token via the Pocket ID admin API →
-    that returns a Pocket ID signup link.
-  - Notifications are **Web Push (VAPID) only** — this stack sends no email.
-    `VAPID_SUBJECT` is the VAPID-spec contact URI (`mailto:`), not SMTP
-    config.
+- **Backend** lives in `app/`, with `app/api/main.py` as the entry point.
+  SQLAlchemy accesses SQLite through aiosqlite.
+- **Authentication** uses WebAuthn passkeys and server-side sessions. Auth
+  middleware supplies `request.state.user` and `request.state.is_admin`.
+  Preserve default-deny routing, public capability checks, CSRF defenses,
+  challenge expiry and single-use semantics.
+- **Invitations** link a new credential to an existing player. Admin recovery
+  and the local CLI issue time-limited, single-use enrollment links.
+- **Migration** can temporarily use `AUTH_MODE=transition` and the Compose
+  `transition` profile to let linked Pocket ID users enroll a native
+  passkey. Pocket ID remains on v2.19.3 during this transition. Do not remove
+  its configuration or data until account enrollment and recovery are verified.
+- **Frontend** lives in `frontend/` and calls the API same-origin under
+  `/api`. The app uses a secure session cookie. Its demo runs separately with
+  fictional accounts and isolated data.
+- **Notifications** use Web Push (VAPID). `VAPID_SUBJECT` is a contact URI,
+  and does not configure mail delivery.
 
-## Developer Commands
+## Developer commands
 
-### Backend (Python — 3.14, managed by uv)
+- Backend dependencies and tests: `uv sync`, `uv run pytest`.
+- API: `uv run uvicorn app.api.main:app --reload`.
+- Frontend: `cd frontend && npm ci && npm run dev`.
+- Frontend checks: `npm run lint`, `npm run test`, `npm run build`.
+- Full dev stack: `cp .env.dev.example .env.dev`, configure local TLS, then
+  `./scripts/bootstrap.sh --dev --admin-name 'Your Name'`.
+- Create or recover admin access through `app.cli_auth`. See
+  [INITIAL_SETUP.md](INITIAL_SETUP.md).
 
-- **Install deps**: `uv sync`
-- **Run API**: `uv run uvicorn app.api.main:app --reload`
-- **Test**: `uv run pytest` (asyncio auto-mode enabled via `pyproject.toml`)
-- **Create an admin**: create an account in Pocket ID via `/login/setup`, then
-  run `./scripts/bootstrap.sh --add-to-admins <username>` (add `--dev` for the
-  development stack).
+## Conventions and operational notes
 
-### Frontend (TS/React)
+- Compose interpolates hostnames from the selected env file. Set
+  `PUBLIC_APP_URL` to the exact HTTPS browser origin. Passkeys depend on
+  its host. The production deployment requires an explicit `AUTH_MODE`.
+- SQLite databases live under persistent `data/`, which is gitignored.
+  Player avatars are stored in the application database. Back up the entire
+  persistent data directory and environment.
+- Public fixtures use fictional accounts, venues and schedules. Keep real
+  workbooks, database copies and CSV exports outside version control.
+- The admin CSV export is for sharing raw data. Never include session tokens,
+  challenges, passkey credentials, recovery secrets or push endpoint keys.
+- Demo rooms have independent temporary databases and reset after inactivity.
+  Their auth adapter must not affect production.
+- `.github/workflows/ci.yml` runs tests and a frontend build. A stable GitHub
+  release deploys the demo. Production is triggered manually using a release
+  tag. Both deploy over SSH and Compose.
+- Settings in `app/core/config.py` ignore stale environment variables.
+- MIT license. Do not add per-file license headers.
 
-- **Dev Server**: `cd frontend && npm run dev`
-- **Build**: `cd frontend && npm run build`
-- **Lint**: `cd frontend && npm run lint`
-- **Test**: `cd frontend && npm run test`
-
-## Conventions & Quirks
-
-- **First run**: `cp .env.example .env` (prod) or `cp .env.dev.example .env.dev`
-  (dev) **before** `docker compose up` — Compose interpolates every `${...}`,
-  including Traefik `Host()` rules, from that env file only. Service-level
-  `env_file:` entries do not feed interpolation.
-- **Database Initialization**: Tables are created automatically on startup in
-  `app/api/main.py`.
-- **Auth State**: `PocketIdAuthMiddleware` sets `request.state.user`,
-  `request.state.is_admin` (from cached Pocket ID `admins` group membership or
-  `User.is_admin`) and `request.state.auth_groups`.
-- **JIT Provisioning**: For a valid Pocket ID token, middleware looks up the
-  linked subject, then tries to link an existing user through an invite, then
-  creates a user if Pocket ID reports membership in at least one group.
-- **Local dev stack**: `./scripts/bootstrap.sh --dev` brings up Traefik
-  (:8443 HTTPS with mkcert), Pocket ID, API and frontend; add
-  `auth|api|app.miootz.local` → `127.0.0.1` in `/etc/hosts`.
-- **CORS / Host**: Optional `CORS_ORIGINS` and `TRUSTED_HOSTS`
-  (comma-separated) in `.env` for browser clients and Host validation.
-- **Data Storage**: SQLite databases live in `data/` (gitignored). Avatars are
-  proxied from Pocket ID — there are no local avatar uploads (the crop
-  pipeline was removed).
-- **Public fixtures**: Use fictional accounts, venues, and schedules. Keep
-  real workbooks, fixture inputs, database copies, and CSV exports outside
-  version control.
-- **Release workflows**: `.github/workflows/ci.yml` runs tests and the frontend
-  build. The demo deploys from a stable GitHub release. Production is launched
-  manually for a release tag. Both deploy over SSH with Docker Compose.
-- **Settings**: `app/core/config.py` uses `extra='ignore'` to tolerate stale
-  env vars in `.env`.
-- **Licenses**: MIT (see `LICENSE`); no per-file license headers.
-
-## Key Files
+## Key files
 
 | File | Purpose |
-| ------ | --------- |
-| `app/api/middleware.py` | `PocketIdAuthMiddleware` — JWT validation, user resolution, JIT provisioning, public-path allowlist |
-| `app/services/pocket_id_jwt.py` | RS256 JWT validation, JWKS fetch + caching |
-| `app/services/pocket_id_client.py` | Pocket ID admin API client (signup tokens, SSO directory) |
-| `app/api/invites.py` | Invite CRUD (proxies to Pocket ID signup token API) |
-| `app/api/data_export.py` | Admin-only raw data CSV archive |
-| `scripts/import_team_maker.py` | Rerunnable import using operator-supplied workbook and template |
-| `app/core/config.py` | Settings (Pocket ID OIDC + admin API config) |
-| `frontend/src/auth/pocketIdOidc.ts` | PKCE S256 OIDC client (authorize, token exchange, refresh, logout) |
-| `frontend/src/auth/AuthProvider.tsx` | Auth context, session restore, token management |
-| `frontend/src/auth/RequireAuth.tsx` | Protected route guard → redirect to Pocket ID login |
-| `frontend/src/api/client.ts` | API fetch with auto Bearer token injection |
-
-## Documentation
-
-- `INITIAL_SETUP.md` — single setup chain (bootstrap script recommended, manual steps appendix).
-- `docs/DEPLOYMENT.md` — release deployment and operations.
-- `docs/DEMO.md` — demo data and scenario walkthroughs.
-- `docs/SEASONS.md` — season and ranking calculation rules.
-- `CONTRIBUTING.md` — dev setup, style, PR flow, commit conventions.
-- `SECURITY.md` — reporting channel and scope.
+| --- | --- |
+| `app/api/main.py` | API entry point and middleware setup |
+| `app/api/middleware.py` | Request authentication and public-path allowlist |
+| `app/api/auth.py` | Passkey, session, invitation and recovery endpoints |
+| `app/services/native_auth.py` | WebAuthn and session handling |
+| `app/models/auth.py` | Native authentication tables |
+| `app/cli_auth.py` | Local administrator bootstrap and recovery |
+| `app/api/data_export.py` | Admin-only shareable CSV archive |
+| `scripts/import_team_maker.py` | Rerunnable spreadsheet history import |
+| `frontend/src/auth/` | Browser authentication and session state |
+| `frontend/src/api/client.ts` | Same-origin API requests |
+| `docs/DEPLOYMENT.md` | Production deployment, transition and rollback |
+| `docs/DEMO.md` | Demo operation and scenarios |
+| `docs/SEASONS.md` | Season and rankings rules |
+| `SECURITY.md` | Vulnerability reporting |

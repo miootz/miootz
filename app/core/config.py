@@ -1,7 +1,10 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    AUTH_MODE: Literal["native", "transition", "demo"] = "native"
     PROJECT_NAME: str = "Miootz API"
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/miootz.db"
     #: Separate SQLite database for the audit log (pruned independently of game data)

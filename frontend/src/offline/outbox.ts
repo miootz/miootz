@@ -34,16 +34,18 @@ export async function removeOutbox(id: string): Promise<void> {
 }
 
 /** Flush queued requests (call when online or from service worker sync). */
-export async function processOutbox(): Promise<{ sent: number; failed: number }> {
+export async function processOutbox(userId: number): Promise<{ sent: number; failed: number }> {
   const items = await getAllOutbox();
   let sent = 0;
   let failed = 0;
 
   for (const item of items) {
+    if (item.userId !== userId) continue;
     try {
       if (item.type === 'chat') {
         const r = await apiFetch(`/meetups/${item.meetupId}/chat`, {
           method: 'POST',
+          headers: { 'X-Miootz-User': String(userId) },
           body: JSON.stringify({ message: item.message }),
         });
         if (r.ok) {
@@ -55,6 +57,7 @@ export async function processOutbox(): Promise<{ sent: number; failed: number }>
       } else if (item.type === 'rating') {
         const r = await apiFetch('/ratings/', {
           method: 'POST',
+          headers: { 'X-Miootz-User': String(userId) },
           body: JSON.stringify({
             meetup_id: item.meetupId,
             ratee_id: item.rateeId,

@@ -5,32 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
 describe('service worker API requests', () => {
-  it.each(['/api/users/me', '/api/sessions', '/api/sessions/42'])(
-    'handles the selected path %s', async (path) => {
-      const listeners: Record<string, (event: unknown) => void> = {};
-      const response = { ok: false };
-      const fetch = vi.fn().mockResolvedValue(response);
-      runInNewContext(readFileSync('public/sw.js', 'utf8'), {
-        URL,
-        self: {
-          location: { origin: 'https://miootz.test' },
-          addEventListener: (name: string, listener: (event: unknown) => void) => { listeners[name] = listener; },
-        },
-        caches: { open: async () => ({ match: async () => undefined }) },
-        fetch,
-      });
-      const respondWith = vi.fn();
-      const request = { method: 'GET', url: `https://miootz.test${path}` };
-
-      listeners.fetch({ request, respondWith });
-
-      expect(respondWith).toHaveBeenCalledOnce();
-      await expect(respondWith.mock.calls[0][0]).resolves.toBe(response);
-      expect(fetch).toHaveBeenCalledWith(request);
-    },
-  );
-
-  it.each(['/', '/squad/', '/matchday/'])('never caches room API requests in worker scope %s', (scope) => {
+  it.each(['/', '/squad/', '/matchday/'])('does not cache API responses in worker scope %s', (scope) => {
     const listeners: Record<string, (event: unknown) => void> = {};
     runInNewContext(readFileSync('public/sw.js', 'utf8'), {
       URL,
@@ -40,14 +15,31 @@ describe('service worker API requests', () => {
         addEventListener: (name: string, listener: (event: unknown) => void) => { listeners[name] = listener; },
       },
     });
-    const respondWith = vi.fn();
-    listeners.fetch({ request: { method: 'GET', url: 'https://miootz.test/squad/api/users/me' }, respondWith });
-    expect(respondWith).not.toHaveBeenCalled();
+    expect(listeners.fetch).toBeUndefined();
     if (scope !== '/') {
       const waitUntil = vi.fn();
       listeners.sync({ tag: 'miootz-outbox', waitUntil });
       expect(waitUntil).not.toHaveBeenCalled();
     }
+  });
+
+  it('removes previously cached API data on activation', async () => {
+    const listeners: Record<string, (event: unknown) => void> = {};
+    const remove = vi.fn().mockResolvedValue(true);
+    const claim = vi.fn().mockResolvedValue(undefined);
+    runInNewContext(readFileSync('public/sw.js', 'utf8'), {
+      URL, caches: { delete: remove },
+      self: {
+        location: { origin: 'https://miootz.test' },
+        clients: { claim },
+        addEventListener: (name: string, listener: (event: unknown) => void) => { listeners[name] = listener; },
+      },
+    });
+    const waitUntil = vi.fn();
+    listeners.activate({ waitUntil });
+    await waitUntil.mock.calls[0][0];
+    expect(remove).toHaveBeenCalledWith('miootz-api-swr-v1');
+    expect(claim).toHaveBeenCalled();
   });
 
   it('does not handle push events in a hosted room', () => {

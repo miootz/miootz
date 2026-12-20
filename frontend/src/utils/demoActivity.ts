@@ -11,7 +11,7 @@ export function startDemoActivity(accessToken: string): () => void {
     lastSent = now;
     void fetch(`${apiBase()}/demo/activity`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: `Bearer ${accessToken}`, 'X-Miootz': '1' },
       keepalive: true,
     }).catch(() => {});
   };

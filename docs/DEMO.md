@@ -150,8 +150,8 @@ Use a 390 × 844 viewport. Select the light theme consistently. Dismiss onboardi
 
 ## What the isolated demo does not prove
 
-- Authentication is adapted only in the demo server, using random, short-lived local tokens. Real Pocket ID/passkey login and new-account onboarding still require the real stack. New guests in the real app need a member account invitation before claiming a reservation.
-- Account invitation generation and Pocket ID account deletion are unavailable by default. `--simulate-invites` enables the real admin UI with a simulated token response and a reserved `.example` URL; the demo menu states this clearly. These links do not create real Pocket ID accounts. Do not present that response as a verified Pocket ID integration.
+- Authentication is adapted only in the demo server, using random, short-lived local tokens. Native passkey login and new-account onboarding require the real stack. New guests in the real app need a member account invitation before claiming a reservation.
+- Account invitation generation is unavailable by default. `--simulate-invites` enables the admin UI with simulated welcome links and a reserved `.example` URL. These links do not enroll accounts. Admins can delete local demo players other than themselves.
 - Hosted rooms replay queued actions in the foreground and keep browser storage separate by room. To test real push delivery, run the standalone preview with `--enable-push` and temporary VAPID keys. Register a test device as the Newcomer, then send the test invite from the demo menu. This sends only to that sample account. Installed preview apps open their account chooser. Verify delivery and tap-through on the test device.
 - The scheduler is disabled, so weekly jobs do not run on their own. The weekly template form and its saved settings are real.
 - Weather is a fixed sample, not a forecast. The venue is fictional; map tiles are still fetched from the normal map provider.

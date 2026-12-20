@@ -201,7 +201,7 @@ def test_host_deploy_promotes_only_healthy_release(tmp_path, target, healthy):
     revision = f"{'a' * 40}-42-1"
     release = base / "releases" / revision
     release.mkdir(parents=True)
-    (base / ".env").write_text("APP_DOMAIN=app.example.test\n")
+    (base / ".env").write_text("APP_DOMAIN=app.example.test\nAUTH_MODE=native\n")
     if target == "production":
         (base / "data").mkdir()
     (base / "current").symlink_to("previous")
@@ -226,6 +226,42 @@ def test_host_deploy_promotes_only_healthy_release(tmp_path, target, healthy):
         assert (release / ".env").resolve() == base / ".env"
 
 
+@pytest.mark.parametrize("mode", ["", "native", "transition"])
+def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode):
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "scripts/deploy-host.sh").read_text().replace(
+        'base="$HOME/miootz/$target"', 'base="$TEST_DEPLOY_ROOT/miootz/$target"'
+    )
+    script_path = tmp_path / "deploy-host.sh"
+    script_path.write_text(script)
+    base = tmp_path / "miootz/production"
+    revision = f"{'b' * 40}-42-1"
+    release = base / "releases" / revision
+    release.mkdir(parents=True)
+    (base / "data").mkdir()
+    (base / ".env").write_text(f"APP_DOMAIN=app.example.test\nAUTH_MODE={mode}\n")
+    log = tmp_path / "docker.log"
+    wrapper = '''
+        docker() { printf '%s\\n' "$*" >> "$TEST_LOG"; }
+        flock() { :; }
+        source "$1" production "$2"
+    '''
+    result = subprocess.run(
+        ["bash", "-c", wrapper, "test", str(script_path), revision],
+        env=dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_LOG=str(log)),
+        capture_output=True,
+        text=True,
+    )
+    if not mode:
+        assert result.returncode != 0
+        assert "Set AUTH_MODE=transition" in result.stderr
+        assert not log.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        calls = log.read_text()
+        assert ("--profile transition" in calls) is (mode == "transition")
+
+
 @pytest.mark.parametrize(
     "failed_path",
     ["", "/api/demo", "/squad/api/demo", "/matchday/api/demo", "/squad/api/health", "/matchday/api/health"],
@@ -245,12 +281,14 @@ def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
     (base / "current").symlink_to("previous")
     requests = tmp_path / "requests"
     up_call = tmp_path / "up"
+    down_call = tmp_path / "down"
     env = dict(
         os.environ,
         TEST_DEPLOY_ROOT=str(tmp_path),
         TEST_FAIL_PATH=failed_path,
         TEST_REQUESTS=str(requests),
         TEST_UP_CALL=str(up_call),
+        TEST_DOWN_CALL=str(down_call),
     )
     wrapper = '''
         wget() {
@@ -260,6 +298,7 @@ def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
         export -f wget
         docker() {
           case " $* " in
+            *" down "*) printf '%s\\n' "$*" > "$TEST_DOWN_CALL" ;;
             *" up "*) printf '%s\\n' "$*" > "$TEST_UP_CALL" ;;
             *" exec -T frontend sh -c "*) bash -c "${@: -1}" ;;
           esac
@@ -277,7 +316,8 @@ def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
 
     assert (result.returncode == 0) is (not failed_path)
     assert (base / "current").readlink() == (release if not failed_path else Path("previous"))
-    assert "--remove-orphans" in up_call.read_text()
+    assert "down --remove-orphans" in down_call.read_text()
+    assert "up -d --build" in up_call.read_text()
     if not failed_path:
         assert requests.read_text().splitlines() == [
             f"http://127.0.0.1{path}"

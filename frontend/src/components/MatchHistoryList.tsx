@@ -66,13 +66,13 @@ function MatchHistoryContent({
   }, [meetupId, refreshKey, liveRevision]);
 
   useEffect(() => {
-    if (!auth?.tokens?.accessToken) return;
-    return subscribeMeetupData(meetupId, auth.tokens.accessToken, (event) => {
+    if (!auth?.me) return;
+    return subscribeMeetupData(meetupId, auth.tokens?.accessToken, (event) => {
       if (["goal_added", "goal_updated", "goal_removed", "penalty_missed", "penalty_miss_removed", "match_ended", "match_penalty_finished"].includes(String(event.type))) {
         setLiveRevision((revision) => revision + 1);
       }
     });
-  }, [meetupId, auth?.tokens?.accessToken]);
+  }, [meetupId, auth?.me, auth?.tokens?.accessToken]);
 
   const handleCreated = (match: MatchSummary) => {
     setMatches((prev) => [...prev, match]);

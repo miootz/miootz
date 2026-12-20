@@ -9,6 +9,7 @@ from app.api.rate_limit import LIMIT_PUBLIC, limiter
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.invite import InviteToken
+from app.models.auth import AuthLink
 from app.models.user import User
 from app.services.pocket_id_client import list_signup_tokens
 
@@ -31,6 +32,8 @@ async def invite_status(
     local `used` flag only flips on the user's first app login, so the
     redemption signal comes from Pocket ID's signup-token usage count.
     """
+    if settings.AUTH_MODE != "transition":
+        raise HTTPException(410, "Use a new Miootz invite.")
     invite = await db.get(InviteToken, token)
     if invite is None:
         raise HTTPException(status_code=404, detail="This invite link is not valid.")
@@ -56,25 +59,22 @@ async def list_invites_admin(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
-    """List invite tokens for the admin UI (newest first)."""
-    result = await db.execute(
-        select(InviteToken)
-        .order_by(desc(InviteToken.created_at))
+    """Only share metadata. A link is visible once, when issued."""
+    rows = await db.execute(
+        select(AuthLink, User)
+        .join(User, User.id == AuthLink.user_id)
+        .order_by(desc(AuthLink.created_at))
         .offset(offset)
         .limit(limit)
     )
-    rows = result.scalars().all()
-    base = settings.POCKET_ID_APP_URL.rstrip("/")
     return [
         {
-            "token": r.token,
-            "first_name": r.first_name,
-            "last_name": r.last_name,
-            "user_id": r.user_id,
-            "created_at": r.created_at.isoformat(),
-            "expires_at": r.expires_at.isoformat(),
-            "used": r.used,
-            "invite_link": f"{base}/st/{r.token}",
+            "display_name": user.display_name,
+            "user_id": link.user_id,
+            "purpose": link.purpose,
+            "created_at": link.created_at.isoformat() + "Z",
+            "expires_at": link.expires_at.isoformat() + "Z",
+            "used": link.consumed_at is not None,
         }
-        for r in rows
+        for link, user in rows
     ]

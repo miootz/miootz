@@ -40,6 +40,7 @@ def configure_environment(
     # Override .env's real database, Pocket ID credentials, and notification keys.
     os.environ.update(
         {
+            "AUTH_MODE": "demo",
             "DATABASE_URL": f"sqlite+aiosqlite:///{directory / 'demo.db'}",
             "AUDIT_DATABASE_URL": f"sqlite+aiosqlite:///{directory / 'demo-audit.db'}",
             "SCHEDULER_ENABLED": "false",
@@ -145,12 +146,6 @@ async def prepare(
     async def sample_weather(*args, **kwargs):
         return {"temp_c": 22, "weather_code": 1, "label": "Mainly clear"}
 
-    async def unavailable(*args, **kwargs):
-        raise HTTPException(
-            status_code=503,
-            detail="Account invitations and deletion require the real Pocket ID service; they are disabled in this isolated demo.",
-        )
-
     # The menu and its buttons are plain browser navigations without an
     # Authorization header; the demo owns these routes, so mark them public.
     middleware._PUBLIC_EXACT_PATHS = middleware._PUBLIC_EXACT_PATHS | {"/demo"}
@@ -167,9 +162,6 @@ async def prepare(
     middleware.validate_pocket_id_token = validate
     middleware.get_user_by_id = get_user
     middleware._background_sync_sso = lambda *_: None
-    users.get_user_by_id = get_user
-    users.create_signup_token = unavailable
-    users.delete_user = unavailable
     pocket_id_jwt._fetch_jwks = no_jwks
     weather_service.fetch_forecast = sample_weather
     weather_service.fetch_current = sample_weather
@@ -274,16 +266,12 @@ async def prepare(
         app.router.lifespan_context = demo_lifespan
 
     if simulate_invites:
+        async def simulated_link(db, request, user_id, purpose):
+            token = f"demo-invite-{secrets.token_hex(4)}"
+            return {"token": token, "invite_link": f"https://app.miootz.example/welcome#t={token}",
+                    "expires_at": (datetime.now(UTC) + timedelta(days=7)).isoformat()}
 
-        async def simulated_signup_token(**kwargs):
-            return {
-                "token": f"demo-invite-{secrets.token_hex(4)}",
-                "expiresAt": (datetime.now(UTC) + timedelta(days=7))
-                .replace(tzinfo=None)
-                .isoformat(),
-            }
-
-        users.create_signup_token = simulated_signup_token
+        users._account_link = simulated_link
 
     if enable_push:
 

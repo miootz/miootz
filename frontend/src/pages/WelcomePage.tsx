@@ -1,182 +1,110 @@
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { AlertCircle, CheckCircle2, KeyRound, Loader2, LogIn } from "lucide-react";
-import { checkInviteStatus, type InviteStatusResponse } from "../api/invitesApi";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { AlertCircle, KeyRound, Loader2 } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
+import { previewLink, registerPasskey } from "../auth/nativePasskeys";
+import { BrandWordmark } from "../components/BrandWordmark";
+import { roomStorageKey } from "../utils/demoRoom";
 
-/** Poll cadence for the invite status — slow enough to stay under LIMIT_PUBLIC. */
-const POLL_INTERVAL_MS = 5000;
-
-const primaryButtonClass =
-  "w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-ink text-board text-sm font-bold hover:bg-white/90 disabled:opacity-50 transition-colors";
-const secondaryButtonClass =
-  "w-full inline-flex items-center justify-center gap-2 border border-line px-4 py-2.5 text-sm font-medium text-ink hover:bg-raised disabled:opacity-50 transition-colors";
-
-/**
- * Invite return path: Pocket ID has no post-signup redirect, so the invited
- * user lands here (via the admin's share link) instead of the raw Pocket ID
- * signup link. The page polls the invite's redemption status and starts the
- * OIDC sign-in automatically once the account exists.
- */
 export function WelcomePage() {
   const [params] = useSearchParams();
-  const token = params.get("t");
+  const { hash } = useLocation();
+  const token = new URLSearchParams(hash.slice(1)).get("t") ?? params.get("t");
   const navigate = useNavigate();
-  const { me, loading: authLoading, login, error: authError } = useAuth();
-  const [status, setStatus] = useState<InviteStatusResponse | null>(null);
+  const { me, tokens, logout, activateNative, loading: authLoading } = useAuth();
+  const [name, setName] = useState("");
+  const [purpose, setPurpose] = useState<"invite" | "recovery" | null>(null);
+  const [invitedUserId, setInvitedUserId] = useState<number | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [signUpClicked, setSignUpClicked] = useState(false);
-  const signingIn = useRef(false);
-
-  // Already signed in — nothing to do here.
-  useEffect(() => {
-    if (me) navigate("/", { replace: true });
-  }, [me, navigate]);
 
   useEffect(() => {
-    if (!token) return;
     let active = true;
-    const poll = async () => {
-      try {
-        const r = await checkInviteStatus(token);
-        if (!active) return;
-        setStatus(r);
-        setError(null);
-      } catch (e) {
-        if (active)
-          setError(e instanceof Error ? e.message : "Could not check the invite.");
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void poll();
-    }, POLL_INTERVAL_MS);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+    if (!token) {
+      setError("This link is missing its invitation.");
+      setChecking(false);
+      return;
+    }
+    void previewLink(token).then((link) => {
+      if (!active) return;
+      setName(link.display_name);
+      setInvitedUserId(link.user_id);
+      setPurpose(link.purpose);
+    }).catch((e: unknown) => {
+      if (active) setError(e instanceof Error ? e.message : "Could not open this link.");
+    }).finally(() => {
+      if (active) setChecking(false);
+    });
+    return () => { active = false; };
   }, [token]);
 
-  // Account exists → start the OIDC sign-in exactly once.
-  useEffect(() => {
-    if (status?.status === "redeemed" && !me && !signingIn.current) {
-      signingIn.current = true;
-      void login();
+  async function signOutForLink() {
+    setError(null);
+    setBusy(true);
+    try {
+      if (tokens && token) {
+        sessionStorage.setItem(roomStorageKey("miootz_after_logout"), `/welcome#t=${encodeURIComponent(token)}`);
+      }
+      await logout();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not sign out.");
+    } finally {
+      setBusy(false);
     }
-  }, [status, me, login]);
+  }
 
-  function openInviteLink() {
-    setSignUpClicked(true);
-    if (status?.invite_link) {
-      window.open(status.invite_link, "_blank", "noopener");
+  async function createPasskey() {
+    if (!token || !name.trim()) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await registerPasskey(token, name.trim());
+      await activateNative?.();
+      navigate("/", { replace: true });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not create your passkey.");
+    } finally {
+      setBusy(false);
     }
   }
-
-  if (authLoading && !me) {
-    return (
-      <div className="min-h-screen bg-board flex items-center justify-center text-ink-dim">
-        Loading…
-      </div>
-    );
-  }
-
-  if (me) return null;
-
-  const fatalError = error ?? (token ? null : "No invite token provided.");
-
-  if (fatalError && !status) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="max-w-sm text-center space-y-4">
-          <AlertCircle className="mx-auto text-danger" size={40} />
-          <h1 className="text-xl font-bold text-ink">Invite unavailable</h1>
-          <p className="text-sm text-danger" role="alert">
-            {fatalError}
-          </p>
-          <button className={secondaryButtonClass} onClick={() => navigate("/")}>
-            Go home
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!status) {
-    return (
-      <div className="min-h-screen bg-board flex items-center justify-center gap-2 text-ink-dim">
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        Checking your invite…
-      </div>
-    );
-  }
-
-  const redeemed = status.status === "redeemed";
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6">
-      <div className="max-w-sm w-full space-y-5">
-        <div className="text-center space-y-1">
-          <h1 className="text-xl font-bold text-ink">Welcome to Miootz</h1>
-          <p className="text-sm text-ink-dim">
-            Two steps and you&apos;re in — this page updates automatically.
+    <main className="grid min-h-screen place-items-center bg-board p-6 text-ink">
+      <section className="w-full max-w-sm space-y-6 border border-line bg-panel p-6 sm:p-8">
+        <BrandWordmark />
+        <h1 className="text-xl font-bold">{purpose === "recovery" ? "Recover your account" : "Welcome to Miootz"}</h1>
+        {checking || authLoading ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-dim">
+            <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Checking your link…
           </p>
-        </div>
-
-        <div className="space-y-2">
-          <div className="border border-line bg-panel p-4 space-y-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+        ) : purpose && me && invitedUserId !== me.user.id ? (
+          <div className="space-y-4">
+            <p className="text-sm text-ink-dim">This link belongs to {name}. Sign out of {me.user.display_name || "the current account"} to continue.</p>
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+            <button type="button" disabled={busy} onClick={() => void signOutForLink()} className="min-h-11 w-full bg-ink px-4 py-3 text-sm font-bold text-board disabled:opacity-50">Sign out to continue</button>
+          </div>
+        ) : purpose ? (
+          <form onSubmit={(event) => { event.preventDefault(); void createPasskey(); }} className="space-y-4">
+            <div className="space-y-1">
+              <label htmlFor="signup-name" className="text-sm font-medium">Display name</label>
+              <input id="signup-name" readOnly={purpose === "recovery"} autoComplete="name" maxLength={100} value={name} onChange={(event) => setName(event.target.value)} required className="min-h-11 w-full border border-line bg-raised px-3 text-ink focus:outline-hidden focus:ring-2 focus:ring-live" />
+            </div>
+            <p className="text-sm text-ink-dim">Use your device to create a passkey for signing in.</p>
+            {purpose === "recovery" && <p className="text-sm text-ink-dim">Your existing passkeys and signed-in sessions will be removed.</p>}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+            <button type="submit" disabled={busy || !name.trim()} className="flex min-h-11 w-full items-center justify-center gap-2 bg-ink px-4 py-3 text-sm font-bold text-board disabled:opacity-50">
               <KeyRound className="h-4 w-4" aria-hidden />
-              1. Create your account
-            </p>
-            <p className="text-xs text-ink-dim">
-              Opens the Pocket ID invite in a new tab. Add your name and a
-              passkey.
-            </p>
-            <button
-              type="button"
-              className={secondaryButtonClass}
-              onClick={openInviteLink}
-              disabled={!status.invite_link}
-            >
-              Sign Up
+              {busy ? "Creating passkey…" : "Create passkey"}
             </button>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <p role="alert" className="flex items-center gap-2 text-sm text-danger"><AlertCircle className="h-4 w-4" aria-hidden />{error}</p>
+            <button type="button" onClick={() => navigate("/")} className="min-h-11 w-full border border-line px-4 py-2 text-sm text-ink">Go home</button>
           </div>
-
-          <p className="text-center text-xs text-ink-faint">then</p>
-
-          <div className="border border-line bg-panel p-4 space-y-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-ink">
-              {redeemed ? (
-                <CheckCircle2 className="h-4 w-4 text-team-a" aria-hidden />
-              ) : (
-                <Loader2 className="h-4 w-4 animate-spin text-ink-faint" aria-hidden />
-              )}
-              2. Sign in
-            </p>
-            <p className="text-xs text-ink-dim" role="status">
-              {redeemed
-                ? "Account ready — signing you in…"
-                : status.status === "unknown"
-                  ? "Automatic update isn't available right now. Tap Sign in once you've created your account."
-                  : "Waiting for you to create your account…"}
-            </p>
-            <button
-              type="button"
-              className={primaryButtonClass}
-              onClick={() => void login()}
-              disabled={redeemed || !signUpClicked}
-            >
-              <LogIn className="h-4 w-4" aria-hidden />
-              Sign in
-            </button>
-            {authError && (
-              <p className="text-xs text-danger" role="alert">
-                {authError}
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+        )}
+      </section>
+    </main>
   );
 }

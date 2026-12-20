@@ -209,9 +209,8 @@ export function PlayerApp() {
   }, [loadInitialData]);
 
   useEffect(() => {
-    if (!tokens?.accessToken) return;
     return subscribeMeetupList(
-      tokens.accessToken,
+      tokens?.accessToken,
       (data) => {
         if (data.type === "meetup_list_changed") void loadInitialData(true);
       },
@@ -308,8 +307,8 @@ export function PlayerApp() {
           <div className="mx-auto max-w-6xl px-4 pt-4">
             {me && (
               <OnboardingCard
-                key={me.user.pocket_id_sub}
-                userId={me.user.pocket_id_sub}
+                key={me.user.pocket_id_sub ?? String(me.user.id)}
+                userId={me.user.pocket_id_sub ?? String(me.user.id)}
               />
             )}
           </div>

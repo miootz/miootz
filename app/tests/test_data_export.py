@@ -175,6 +175,7 @@ async def test_export_preserves_dataset_and_omits_capabilities():
 
     with ZipFile(io.BytesIO(response.content)) as archive:
         expected_tables = set(Base.metadata.tables) - {
+            "auth_passkeys", "auth_sessions", "auth_challenges", "auth_links", "user_avatars",
             "chat_messages", "chat_receipts", "meetup_analytics", "meetup_rating_snapshots",
         }
         assert set(archive.namelist()) == {

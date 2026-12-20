@@ -1,5 +1,5 @@
 # LOCAL DEV STACK. Hosts are parameterized: Compose interpolates the
-# ${AUTH_DOMAIN}/${API_DOMAIN}/${APP_DOMAIN} vars from `.env.dev` ONLY when
+# ${API_DOMAIN}/${APP_DOMAIN} vars from `.env.dev` ONLY when
 # you pass `--env-file .env.dev` (which `./scripts/bootstrap.sh --dev` does).
 #
 #   cp .env.dev.example .env.dev && ./scripts/bootstrap.sh --dev
@@ -32,10 +32,11 @@ services:
 
   pocket-id:
     image: ghcr.io/pocket-id/pocket-id:v2.19.3
+    profiles: [transition]
     container_name: pocket_id
     env_file: .env.dev
     environment:
-      APP_URL: "https://${AUTH_DOMAIN}:8443"
+      APP_URL: "https://${AUTH_DOMAIN:-auth.invalid}:8443"
       TRUST_PROXY: "true"
       STATIC_API_KEY: "${POCKET_ID_STATIC_API_KEY:-}"
     volumes:
@@ -44,7 +45,7 @@ services:
       - web
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.pocketid.rule=Host(`${AUTH_DOMAIN}`)"
+      - "traefik.http.routers.pocketid.rule=Host(`${AUTH_DOMAIN:-auth.invalid}`)"
       - "traefik.http.routers.pocketid.entrypoints=websecure"
       - "traefik.http.routers.pocketid.tls=true"
       - "traefik.http.services.pocketid.loadbalancer.server.port=1411"
@@ -54,16 +55,14 @@ services:
     container_name: miootz_api
     env_file: .env.dev
     environment:
-      PUBLIC_APP_URL: "https://${APP_DOMAIN}:8443"
+      AUTH_MODE: "${AUTH_MODE:?Set AUTH_MODE=native or transition in .env.dev}"
+      PUBLIC_APP_URL: "${PUBLIC_APP_URL:?Set PUBLIC_APP_URL in .env.dev}"
       POCKET_ID_INTERNAL_URL: "http://pocket-id:1411"
     volumes:
       - ./app:/app/app
       - ./data:/data
     networks:
       - web
-    depends_on:
-      pocket-id:
-        condition: service_started
     labels:
       - "traefik.enable=true"
       - "traefik.http.middlewares.api-strip.stripprefix.prefixes=/api"
@@ -87,7 +86,7 @@ services:
     container_name: miootz_frontend
     environment:
       VITE_DOCKER_DEV: "1"
-      VITE_POCKET_ID_ISSUER: "https://${AUTH_DOMAIN}:8443"
+      VITE_POCKET_ID_ISSUER: "https://${AUTH_DOMAIN:-auth.invalid}:8443"
     env_file: .env.dev
     volumes:
       - ./frontend:/app

@@ -1,10 +1,16 @@
-from datetime import datetime, timedelta
+import asyncio
+import io
+import secrets
+from datetime import datetime
+
+from PIL import Image, ImageOps
+from fastapi import Response
 from typing import Any
 
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, update, text, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_admin
@@ -13,14 +19,15 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.game_template import GameTemplate
 from app.models.game_template_subscription import GameTemplateSubscription
-from app.models.user import User
+from app.models.user import User, UserAvatar
 from app.models.user_notification_preference import (
     NOTIFICATION_CATEGORIES,
     UserNotificationPreference,
 )
 from app.models.web_push_subscription import WebPushSubscription
 from app.schemas.user import SPECIALTY_OPTIONS, UserProfileUpdate
-from app.models.invite import InviteToken
+from app.models.auth import AuthLink, AuthSession, AuthChallenge
+from app.services.native_auth import issue_link, require_recent_auth, relying_party
 from app.models.match import MatchSubstitution, MeetupMatch
 from app.models.match_goal import MatchGoal
 from app.models.meetup import Attendance, MatchScore, Meetup
@@ -28,11 +35,6 @@ from app.models.rating import Rating
 from app.services import player_attributes as player_attributes_service
 from app.services import rankings_service
 from app.services.web_push import send_test_push
-from app.services.pocket_id_client import (
-    create_signup_token,
-    delete_user,
-    get_user_by_id,
-)
 from app.services.stats_service import get_user_statistics
 from app.services.skill_service import (
     blend_skill,
@@ -49,14 +51,10 @@ from app.core.timeutil import utcnow
 
 router = APIRouter(prefix="/users", tags=["users"])
 
-# Avatars are managed via Pocket ID — users set their profile picture at
-# {POCKET_ID_APP_URL}/settings/account.  The avatar URL is computed from
-# the user's pocket_id_sub: {POCKET_ID_APP_URL}/api/users/{sub}/profile-picture.png
-
 
 class AdminUserCreate(BaseModel):
     first_name: str = Field(..., min_length=1, max_length=80)
-    last_name: str = Field(..., min_length=1, max_length=80)
+    last_name: str = Field("", max_length=80)
     calculated_skill: float | None = Field(None, ge=0.5, le=5, multiple_of=0.5)
 
 
@@ -67,16 +65,16 @@ async def admin_create_user(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Create a new user account (admin only). User has no Pocket ID link yet."""
+    """Create a new user account (admin only). Enrollment is a separate step."""
     first_name = body.first_name.strip()
     last_name = body.last_name.strip()
-    if not first_name or not last_name:
+    if not first_name:
         raise HTTPException(
-            status_code=400, detail="First name and last name are required"
+            status_code=400, detail="A display name is required"
         )
 
     user = User(
-        sso_display_name=f"{first_name} {last_name}",
+        sso_display_name=f"{first_name} {last_name}".strip(),
         seed_skill=body.calculated_skill,
         calculated_skill=body.calculated_skill,
     )
@@ -87,7 +85,7 @@ async def admin_create_user(
         request,
         "user",
         "user.created",
-        f"Created user '{first_name} {last_name}' (no Pocket ID link yet)",
+        f"Created user '{user.display_name}'",
     )
 
     return {
@@ -103,72 +101,51 @@ async def admin_create_user(
         "primary_specialty": user.primary_specialty,
         "secondary_specialty": user.secondary_specialty,
         "is_admin": user.is_admin,
-        "has_pocket_id": bool(user.pocket_id_sub),
+        "has_pocket_id": False,
+        "has_passkey": False,
+        "disabled_at": None,
     }
+
+
+async def _account_link(db: AsyncSession, request: Request, user_id: int, purpose: str):
+    if settings.AUTH_MODE == "demo":
+        raise HTTPException(403, "Real account links are unavailable in demo.")
+    await db.execute(text("BEGIN IMMEDIATE"))
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    if purpose == "invite" and (user.has_passkey or user.pocket_id_sub):
+        raise HTTPException(409, "This player already has an account. Use recovery instead.")
+    legacy_admin = not user.has_passkey and "admins" in (user.sso_groups or [])
+    if user.is_admin or legacy_admin or (user.pocket_id_sub or "").startswith("guest."):
+        raise HTTPException(403, "Use the server CLI for administrators. Guests cannot enroll.")
+    await require_recent_auth(db, request)
+    try:
+        token, expires_at = await issue_link(db, user.id, purpose)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await db.commit()
+    log_action(request, "user", f"user.{purpose}_generated", f"Generated {purpose} link for player {user.id}")
+    return {"token": token, "invite_link": f"{relying_party()[1]}/welcome#t={token}",
+            "expires_at": expires_at.isoformat() + "Z"}
 
 
 @router.post("/{user_id}/invite")
+@limiter.limit("20 per minute")
 async def admin_generate_invite(
-    user_id: int,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
+    user_id: int, request: Request, db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Generate a Pocket ID invite link for an existing user (admin only)."""
-    user = await db.get(User, user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    if user.pocket_id_sub:
-        raise HTTPException(
-            status_code=409,
-            detail="User already has a Pocket ID account",
-        )
+    return await _account_link(db, request, user_id, "invite")
 
-    display = user.sso_display_name or ""
-    parts = display.split(maxsplit=1)
-    first_name = parts[0] if len(parts) else "player"
-    last_name = parts[1] if len(parts) > 1 else ""
 
-    pocket_token = await create_signup_token()
-
-    if not pocket_token:
-        raise HTTPException(
-            status_code=502,
-            detail="Could not create a Pocket ID invite with the members group. Check Pocket ID configuration.",
-        )
-
-    token = pocket_token.get("token", "")
-    expires_at = (
-        datetime.fromisoformat(pocket_token.get("expiresAt", ""))
-        if pocket_token.get("expiresAt")
-        else utcnow() + timedelta(days=7)
-    )
-
-    invite = InviteToken(
-        token=token,
-        first_name=first_name,
-        last_name=last_name,
-        expires_at=expires_at,
-        user_id=user.id,
-    )
-    db.add(invite)
-    await db.commit()
-    log_action(
-        request,
-        "user",
-        "user.invite_generated",
-        f"Generated a Pocket ID invite link for {display} "
-        f"(expires {expires_at:%Y-%m-%d})",
-    )
-
-    base = settings.POCKET_ID_APP_URL.rstrip("/")
-    invite_link = f"{base}/st/{token}"
-
-    return {
-        "token": token,
-        "invite_link": invite_link,
-        "expires_at": expires_at.isoformat(),
-    }
+@router.post("/{user_id}/recover")
+@limiter.limit("5 per minute")
+async def admin_recover_user(
+    user_id: int, request: Request, db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    return await _account_link(db, request, user_id, "recovery")
 
 
 def get_current_user(request: Request) -> User:
@@ -283,6 +260,12 @@ async def update_profile(
 
     dumped = update_data.model_dump(exclude_unset=True)
 
+    if "display_name" in dumped:
+        name = (dumped.pop("display_name") or "").strip()
+        if not name:
+            raise HTTPException(422, "A display name is required.")
+        user.sso_display_name = name
+
     for key, value in dumped.items():
         if key in ("primary_specialty", "secondary_specialty") and value == "":
             value = None
@@ -292,6 +275,55 @@ async def update_profile(
     await db.refresh(user)
 
     return {"message": "Profile updated successfully"}
+
+
+def _avatar_jpeg(raw: bytes) -> bytes:
+    try:
+        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > 20_000_000:
+                raise HTTPException(413, "Image dimensions are too large.")
+            image.thumbnail((512, 512))
+            photo = ImageOps.exif_transpose(image).convert("RGB")
+            output = io.BytesIO()
+            photo.save(output, "JPEG", quality=86)
+            return output.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "Upload a valid JPEG, PNG or WebP image.") from exc
+
+
+@router.put("/me/avatar")
+@limiter.limit("5 per minute")
+async def upload_avatar(request: Request, db: AsyncSession = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 5 * 1024 * 1024:
+            raise HTTPException(413, "Choose an image up to 5 MB.")
+        raw.extend(chunk)
+    jpeg = await asyncio.to_thread(_avatar_jpeg, bytes(raw))
+    user = await db.get(User, current_user.id)
+    await db.merge(UserAvatar(user_id=user.id, jpeg=jpeg))
+    user.avatar_version = secrets.token_hex(8)
+    await db.commit()
+    return {"avatar_url": user.avatar_url}
+
+
+@router.delete("/me/avatar")
+async def remove_avatar(db: AsyncSession = Depends(get_db),
+                        current_user: User = Depends(get_current_user)):
+    await db.execute(delete(UserAvatar).where(UserAvatar.user_id == current_user.id))
+    await db.execute(update(User).where(User.id == current_user.id).values(avatar_version=""))
+    await db.commit()
+    return {"avatar_url": None}
+
+
+@router.get("/{user_id}/avatar")
+async def avatar(user_id: int, db: AsyncSession = Depends(get_db)):
+    photo = await db.get(UserAvatar, user_id)
+    if not photo:
+        raise HTTPException(404)
+    return Response(photo.jpeg, media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 class PushSubscriptionIn(BaseModel):
@@ -527,6 +559,8 @@ class AdminUserListOut(BaseModel):
     secondary_specialty: SPECIALTY_OPTIONS | None = None
     is_admin: bool = False
     has_pocket_id: bool = False
+    has_passkey: bool = False
+    disabled_at: datetime | None = None
 
 
 class AdminUserUpdate(BaseModel):
@@ -540,37 +574,17 @@ class AdminUserUpdate(BaseModel):
     primary_specialty: SPECIALTY_OPTIONS | None = None
     secondary_specialty: SPECIALTY_OPTIONS | None = None
     is_admin: bool | None = None
+    disabled: bool | None = None
     display_name: str | None = None
 
 
-def _user_out(user: User, sso: dict[str, Any] | None, computed_scores: bool) -> dict[str, Any]:
+def _user_out(user: User, computed_scores: bool) -> dict[str, Any]:
     return {
         **AdminUserListOut.model_validate(user).model_dump(),
         "calculated_skill": selected_rating(user, computed_scores),
-        "display_name": sso.get("displayName") if sso else user.sso_display_name,
-        "username": (
-            sso.get("preferredUsername") or sso.get("username")
-            if sso
-            else user.sso_preferred_username
-        ),
+        "username": user.sso_preferred_username,
         "has_pocket_id": bool(user.pocket_id_sub),
     }
-
-
-async def _enrich(users: list[User], computed_scores: bool) -> list[dict[str, Any]]:
-    """Fetch fresh SSO profiles in parallel for users with a pocket_id_sub."""
-    subs = [u for u in users if u.pocket_id_sub]
-    cache: dict[str, dict[str, Any]] = {}
-    if subs:
-        import asyncio
-
-        results = await asyncio.gather(
-            *(get_user_by_id(u.pocket_id_sub) for u in subs),
-        )
-        for u, sso_data in zip(subs, results, strict=True):
-            if sso_data:
-                cache[u.pocket_id_sub] = sso_data
-    return [_user_out(u, cache.get(u.pocket_id_sub), computed_scores) for u in users]
 
 
 @router.get("")
@@ -581,7 +595,7 @@ async def list_users_admin(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """List players for the admin UI (search + pagination), enriched with fresh Pocket ID profile data."""
+    """List players for the admin UI (search + pagination)."""
     stmt = select(User)
     if q and q.strip():
         like = f"%{q.strip()}%"
@@ -610,7 +624,7 @@ async def list_users_admin(
         .all()
     )
     settings = await get_rating_settings(db)
-    return {"items": await _enrich(list(rows), settings.computed_scores), "total": total}
+    return {"items": [_user_out(u, settings.computed_scores) for u in rows], "total": total}
 
 
 @router.get("/{user_id}/history")
@@ -805,7 +819,7 @@ async def admin_get_player_history(
 
     stats = await get_user_statistics(db, user_id)
     return {
-        "user": (await _enrich([user], stats["computed_scores"]))[0],
+        "user": _user_out(user, stats["computed_scores"]),
         "stats": stats,
         "history": history,
     }
@@ -837,11 +851,29 @@ async def admin_update_user(
     _: User = Depends(require_admin),
 ):
     """Update a user's profile fields (admin only)."""
+    if body.disabled is not None or body.is_admin is not None:
+        await db.execute(text("BEGIN IMMEDIATE"))
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
     dumped = body.model_dump(exclude_unset=True)
+    disabled = dumped.pop("disabled", None)
+    if body.is_admin is None:
+        dumped.pop("is_admin", None)
+    role_change = body.is_admin is not None and body.is_admin != user.is_admin
+    if role_change or (disabled is not None and disabled != bool(user.disabled_at)):
+        if request.state.user.id == user_id:
+            raise HTTPException(409, "You cannot revoke your own access.")
+        if settings.AUTH_MODE != "demo":
+            await require_recent_auth(db, request)
+        if disabled is not None:
+            user.disabled_at = utcnow() if disabled else None
+        await db.execute(delete(AuthLink).where(AuthLink.user_id == user_id))
+        await db.execute(delete(AuthChallenge).where(AuthChallenge.user_id == user_id))
+        await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+        if disabled:
+            await db.execute(delete(WebPushSubscription).where(WebPushSubscription.user_id == user_id))
 
     for key in ("primary_specialty", "secondary_specialty"):
         if key in dumped and dumped[key] == "":
@@ -879,14 +911,15 @@ async def admin_delete_user(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """Delete a user from both the local DB and Pocket ID (admin only)."""
+    """Delete a local player and associated data."""
+    if user_id == request.state.user.id:
+        raise HTTPException(409, "You cannot delete your own account.")
+    if settings.AUTH_MODE != "demo":
+        await require_recent_auth(db, request)
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     del_name = user.sso_display_name or str(user.id)
-    # Remove from Pocket ID first
-    if user.pocket_id_sub:
-        await delete_user(user.pocket_id_sub)
     from app.services.deletes import delete_user_children
 
     await delete_user_children(db, user.id)
@@ -898,7 +931,6 @@ async def admin_delete_user(
         request,
         "user",
         "user.deleted",
-        f"Deleted user '{del_name}' from the app"
-        + (" and Pocket ID" if user.pocket_id_sub else ""),
+        f"Deleted user '{del_name}' from the app",
     )
     return {"message": "User deleted successfully"}

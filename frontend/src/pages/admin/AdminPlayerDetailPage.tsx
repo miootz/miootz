@@ -12,6 +12,7 @@ import {
 	XCircle,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { createRecoveryLink, signInWithPasskey } from "../../auth/nativePasskeys";
 import {
 	adminDeleteUser,
 	adminGenerateInvite,
@@ -29,6 +30,7 @@ import { PlayerAvatarFace } from "../../components/PlayerAvatar";
 import { SkillRating } from "../../components/SkillRating";
 import { StarRating } from "../../components/StarRating";
 import { useToast } from "../../context/ToastContext";
+import { useAuth } from "../../auth/useAuth";
 import { shareLink } from "../../utils/share";
 import { ATTRIBUTE_COLOR, ATTRIBUTE_MAX, ATTRIBUTE_MIN, fromAttributeScale, toAttributeScale } from "../../utils/attributeScale";
 import { ToggleSwitch } from "../../components/ToggleSwitch";
@@ -100,6 +102,7 @@ function SignedDelta({ value, digits = 2 }: { value: number; digits?: number }) 
 
 export function AdminPlayerDetailPage() {
 	const { showToast } = useToast();
+	const { authMode } = useAuth();
 	const navigate = useNavigate();
 	const { userId } = useParams<{ userId: string }>();
 	const id = userId ? parseInt(userId, 10) : NaN;
@@ -127,11 +130,7 @@ export function AdminPlayerDetailPage() {
 		expires_at: string;
 	} | null>(null);
 
-	// Share the magic welcome link (polls invite status, auto sign-in after
-	// signup) instead of the raw Pocket ID link, which dead-ends after signup.
-	const welcomeLink = inviteResult
-		? `${window.location.origin}/welcome?t=${encodeURIComponent(inviteResult.token)}`
-		: "";
+	const welcomeLink = inviteResult?.invite_link ?? "";
 
 	const load = useCallback(
 		async (page: number) => {
@@ -173,6 +172,7 @@ export function AdminPlayerDetailPage() {
 
 	useEffect(() => {
 		setLoading(true);
+		setInviteResult(null);
 		setHistoryPage(1);
 		void load(1);
 		void loadBreakdown();
@@ -194,7 +194,10 @@ export function AdminPlayerDetailPage() {
 				(editPrimary as AdminUserUpdate["primary_specialty"]) || null;
 			body.secondary_specialty =
 				(editSecondary as AdminUserUpdate["secondary_specialty"]) || null;
-			body.is_admin = editIsAdmin;
+			if (editIsAdmin !== data?.user.is_admin) {
+				if (authMode !== "demo") await signInWithPasskey();
+				body.is_admin = editIsAdmin;
+			}
 			await adminUpdateUser(id, body);
 			showToast("Player updated.", "success");
 			await load(historyPage);
@@ -210,6 +213,7 @@ export function AdminPlayerDetailPage() {
 		setInviting(true);
 		setInviteResult(null);
 		try {
+			if (authMode !== "demo") await signInWithPasskey();
 			const r = await adminGenerateInvite(id);
 			setInviteResult(r);
 			showToast("Invite link generated.", "success");
@@ -220,6 +224,33 @@ export function AdminPlayerDetailPage() {
 			);
 		} finally {
 			setInviting(false);
+		}
+	}
+
+	async function generateRecovery() {
+		setInviting(true);
+		setInviteResult(null);
+		try {
+			await signInWithPasskey();
+			const result = await createRecoveryLink(id);
+			setInviteResult(result);
+			showToast("Recovery link generated.", "success");
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Recovery link could not be created.", "error");
+		} finally {
+			setInviting(false);
+		}
+	}
+
+	async function setDisabled(disabled: boolean) {
+		if (!window.confirm(disabled ? "Disable this account and sign out its sessions?" : "Enable this account?")) return;
+		try {
+			if (authMode !== "demo") await signInWithPasskey();
+			await adminUpdateUser(id, { disabled });
+			await load(historyPage);
+			showToast(disabled ? "Account disabled." : "Account enabled.", "success");
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Could not update account.", "error");
 		}
 	}
 
@@ -249,6 +280,7 @@ export function AdminPlayerDetailPage() {
 			: `user-${id}`;
 		if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
 		try {
+			if (authMode !== "demo") await signInWithPasskey();
 			await adminDeleteUser(id);
 			showToast("Player deleted.", "success");
 			navigate("/admin/players");
@@ -575,74 +607,41 @@ export function AdminPlayerDetailPage() {
 					Access
 				</h2>
 
-				{user.has_pocket_id ? (
+
+				{user.has_passkey ? (
 					<p className="flex items-center gap-2 text-sm font-medium text-team-a">
-						<CheckCircle2 className="h-4 w-4" aria-hidden />
-						Pocket ID linked
+						<CheckCircle2 className="h-4 w-4" aria-hidden /> Passkey registered
 					</p>
 				) : (
-					<div className="space-y-4">
-						<p className="flex items-center gap-2 text-sm text-ink-dim">
-							<XCircle className="h-4 w-4 text-ink-faint" aria-hidden />
-							Not linked — generate an invite link to give this player a
-							Pocket ID passkey.
-						</p>
-						<button
-							type="button"
-							disabled={inviting}
-							onClick={() => void generateInvite()}
-							className="inline-flex items-center gap-2 border border-team-a/40 px-4 py-2.5 text-sm font-medium text-team-a hover:bg-team-a/15 disabled:opacity-50 active:scale-[0.98] transition-colors"
-						>
-							{inviting ? (
-								<Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-							) : (
-								<Mail className="h-4 w-4" aria-hidden />
-							)}
-							Invite to Pocket ID
-						</button>
-
-						{inviteResult && (
-							<div className="border border-team-a/40 bg-team-a/15 p-4 space-y-3">
-								<p className="text-sm font-medium text-ink">
-									Invite ready — share this link or QR code:
-								</p>
-								<div className="flex flex-wrap items-center gap-3">
-									<input
-										readOnly
-										value={welcomeLink}
-										className="min-w-0 flex-1 border border-line bg-raised px-3 py-1.5 text-xs font-mono text-ink transition-colors"
-										onClick={(e) =>
-											(e.target as HTMLInputElement).select()
-										}
-									/>
-									<button
-										type="button"
-										onClick={() => void shareInvite(welcomeLink)}
-										className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-medium text-ink-dim hover:bg-raised hover:text-ink transition-colors"
-									>
-										<Share className="h-3.5 w-3.5" aria-hidden />
-										Share
-									</button>
-									<button
-										type="button"
-										onClick={() => void copyLink(welcomeLink)}
-										className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-medium text-ink-dim hover:bg-raised hover:text-ink transition-colors"
-									>
-										<Copy className="h-3.5 w-3.5" aria-hidden />
-										Copy
-									</button>
-								</div>
-								<div className="flex items-center gap-3">
-									<QRCodeSVG
-										value={welcomeLink}
-										size={120}
-										level="M"
-									/>
-								</div>
-							</div>
-						)}
+					<p className="flex items-center gap-2 text-sm text-ink-dim">
+						<XCircle className="h-4 w-4 text-ink-faint" aria-hidden /> No Miootz passkey yet
+					</p>
+				)}
+				{user.is_admin || user.pocket_id_sub?.startsWith("guest.") ? (
+					<p className="text-sm text-ink-dim">{user.is_admin ? "Admin recovery is managed on the server." : "Guest accounts use the guest claim link."}</p>
+				) : user.has_passkey || user.has_pocket_id ? (
+					<button type="button" disabled={inviting} onClick={() => void generateRecovery()} className="inline-flex min-h-11 items-center gap-2 border border-line px-4 py-2.5 text-sm font-medium text-ink hover:bg-raised disabled:opacity-50">
+						<Mail className="h-4 w-4" aria-hidden /> Create recovery link
+					</button>
+				) : (
+					<button type="button" disabled={inviting} onClick={() => void generateInvite()} className="inline-flex min-h-11 items-center gap-2 border border-line px-4 py-2.5 text-sm font-medium text-ink hover:bg-raised disabled:opacity-50">
+						<Mail className="h-4 w-4" aria-hidden /> Create invite link
+					</button>
+				)}
+				{inviteResult && (
+					<div className="border border-line bg-raised p-4 space-y-3">
+						<p className="text-sm font-medium text-ink">Share this link or QR code.</p>
+						<div className="flex flex-wrap items-center gap-3">
+							<input readOnly value={welcomeLink} aria-label="Account link" className="min-w-0 flex-1 border border-line bg-panel px-3 py-1.5 text-xs text-ink" onClick={(event) => event.currentTarget.select()} />
+							<button type="button" onClick={() => void shareInvite(welcomeLink)} className="inline-flex min-h-11 items-center gap-1.5 border border-line px-3 text-xs text-ink"><Share className="h-3.5 w-3.5" aria-hidden /> Share</button>
+							<button type="button" onClick={() => void copyLink(welcomeLink)} className="inline-flex min-h-11 items-center gap-1.5 border border-line px-3 text-xs text-ink"><Copy className="h-3.5 w-3.5" aria-hidden /> Copy</button>
+						</div>
+						<QRCodeSVG value={welcomeLink} size={120} level="M" />
 					</div>
 				)}
+				<button type="button" onClick={() => void setDisabled(!user.disabled_at)} className="inline-flex min-h-11 items-center gap-2 border border-line px-4 py-2 text-sm text-ink hover:bg-raised">
+					{user.disabled_at ? "Enable account" : "Disable account"}
+				</button>
 
 				<div className="border-t border-line pt-4">
 					<button

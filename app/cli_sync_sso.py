@@ -6,6 +6,7 @@ import sys
 
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import async_session
 from app.models.user import User
 from app.services.pocket_id_client import get_user_by_id
@@ -13,8 +14,10 @@ from app.services.pocket_id_client import get_user_by_id
 
 async def sync_sso_data(dry_run: bool = False) -> None:
     """Fetch all users and update sso_display_name + sso_preferred_username from Pocket ID."""
+    if settings.AUTH_MODE != "transition":
+        raise SystemExit("Directory sync is available only in transition mode.")
     async with async_session() as db:
-        result = await db.execute(select(User).where(User.pocket_id_sub.isnot(None)))
+        result = await db.execute(select(User).where(User.pocket_id_sub.isnot(None), User.webauthn_user_handle.is_(None)))
         users = result.scalars().all()
         if not users:
             print("No users with pocket_id_sub found.")

@@ -7,7 +7,7 @@
 """
 
 from datetime import datetime, timedelta, UTC
-from unittest.mock import AsyncMock
+
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -362,10 +362,7 @@ async def test_miss_uses_confirmed_minute_and_intent_cannot_cross_matches():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["match", "meetup", "attendance", "user"])
-async def test_delete_removes_regulation_miss(target, monkeypatch):
-    import app.api.users as users_api
-
-    monkeypatch.setattr(users_api, "delete_user", AsyncMock(return_value=True), raising=False)
+async def test_delete_removes_regulation_miss(target, admin_session):
     async with await client() as ac:
         sid, mid, ids = await make_setup(ac, ["p1", "p2"])
         await acquire(ac, sid, "p1")
@@ -382,6 +379,7 @@ async def test_delete_removes_regulation_miss(target, monkeypatch):
             "attendance": f"/meetups/{sid}/attendance/{ids['p1']}",
             "user": f"/users/{ids['p1']}",
         }[target]
+        await admin_session(ac)
         response = await ac.delete(url, headers=hdr("admin"))
         assert response.status_code in (200, 204), response.text
         async with AsyncSession(engine) as db:

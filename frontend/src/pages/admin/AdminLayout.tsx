@@ -14,7 +14,6 @@ import {
   ScrollText,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { logout } from "../../auth/pocketIdOidc";
 import { useAuth } from "../../auth/useAuth";
 import { setPreferMemberView } from "../../auth/memberViewStorage";
 import { OfflineBanner } from "../../components/OfflineBanner";
@@ -68,7 +67,7 @@ function AdminNavLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AdminLayout() {
-  const { me, loading, refresh } = useAuth();
+  const { me, loading, refresh, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);

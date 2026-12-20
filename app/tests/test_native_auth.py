@@ -1,0 +1,391 @@
+"""Integration checks with a software WebAuthn authenticator."""
+
+import hashlib
+import json
+import struct
+from datetime import timedelta
+from urllib.parse import urlparse
+
+import cbor2
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from webauthn.helpers import bytes_to_base64url
+
+from app.api.main import app
+from app.core.config import settings
+from app.core.database import Base, async_session, engine
+from app.core.timeutil import utcnow
+from app.models.auth import AuthLink, AuthPasskey, AuthSession
+from app.models.user import User
+from app.models.web_push_subscription import WebPushSubscription
+from app.services.native_auth import issue_link, token_hash
+
+
+ORIGIN = "https://app.test"
+HEADERS = {"Origin": ORIGIN, "X-Miootz": "1"}
+
+
+@pytest.fixture(autouse=True)
+async def native_database(monkeypatch):
+    monkeypatch.setattr(settings, "AUTH_MODE", "native")
+    monkeypatch.setattr(settings, "PUBLIC_APP_URL", ORIGIN)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+
+
+class Authenticator:
+    def __init__(self):
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+        self.credential_id = (
+            b"example-credential-"
+            + self.private_key.public_key().public_numbers().x.to_bytes(32, "big")[:8]
+        )
+        self.handle = None
+        self.counter = 0
+
+    def registration(self, options):
+        self.handle = options["user"]["id"]
+        public = self.private_key.public_key().public_numbers()
+        cose = {
+            1: 2,
+            3: -7,
+            -1: 1,
+            -2: public.x.to_bytes(32, "big"),
+            -3: public.y.to_bytes(32, "big"),
+        }
+        auth_data = (
+            hashlib.sha256(options["rp"]["id"].encode()).digest()
+            + b"\x45"
+            + struct.pack(">I", 0)
+            + bytes(16)
+            + struct.pack(">H", len(self.credential_id))
+            + self.credential_id
+            + cbor2.dumps(cose)
+        )
+        client_data = json.dumps(
+            {
+                "type": "webauthn.create",
+                "challenge": options["challenge"],
+                "origin": ORIGIN,
+            }
+        ).encode()
+        ident = bytes_to_base64url(self.credential_id)
+        return {
+            "id": ident,
+            "rawId": ident,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": bytes_to_base64url(client_data),
+                "attestationObject": bytes_to_base64url(
+                    cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})
+                ),
+                "transports": ["internal"],
+            },
+        }
+
+    def assertion(self, options):
+        self.counter += 1
+        rp = options["rpId"]
+        auth_data = (
+            hashlib.sha256(rp.encode()).digest()
+            + b"\x05"
+            + struct.pack(">I", self.counter)
+        )
+        client_data = json.dumps(
+            {
+                "type": "webauthn.get",
+                "challenge": options["challenge"],
+                "origin": ORIGIN,
+            }
+        ).encode()
+        signature = self.private_key.sign(
+            auth_data + hashlib.sha256(client_data).digest(), ec.ECDSA(hashes.SHA256())
+        )
+        ident = bytes_to_base64url(self.credential_id)
+        return {
+            "id": ident,
+            "rawId": ident,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": bytes_to_base64url(client_data),
+                "authenticatorData": bytes_to_base64url(auth_data),
+                "signature": bytes_to_base64url(signature),
+                "userHandle": self.handle,
+            },
+        }
+
+
+async def player_and_link(name="Player", purpose="invite"):
+    async with async_session() as db:
+        user = User(sso_display_name=name)
+        db.add(user)
+        await db.flush()
+        user_id = user.id
+        token, _ = await issue_link(db, user_id, purpose)
+        await db.commit()
+        return user_id, token
+
+
+async def enroll(client, token, authenticator):
+    options = await client.post(
+        "/auth/register/options", json={"token": token}, headers=HEADERS
+    )
+    assert options.status_code == 200, options.text
+    data = options.json()
+    credential = authenticator.registration(data["publicKey"])
+    response = await client.post(
+        "/auth/register/verify",
+        json={
+            "token": token,
+            "challenge_id": data["challenge_id"],
+            "credential": credential,
+        },
+        headers=HEADERS,
+    )
+    assert response.status_code == 200, response.text
+    cookie = response.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=lax" in cookie
+    return data, credential
+
+
+@pytest.mark.asyncio
+async def test_invite_enrollment_real_passkey_login_and_replay():
+    user_id, token = await player_and_link()
+    authenticator = Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        challenge, credential = await enroll(client, token, authenticator)
+        assert (await client.get("/me")).json()["user"]["id"] == user_id
+        replay = await client.post(
+            "/auth/register/verify",
+            json={
+                "token": token,
+                "challenge_id": challenge["challenge_id"],
+                "credential": credential,
+            },
+            headers=HEADERS,
+        )
+        assert replay.status_code == 400
+        assert (
+            await client.post(
+                "/auth/link/preview", json={"token": token}, headers=HEADERS
+            )
+        ).status_code == 400
+        assert (await client.post("/auth/logout", headers=HEADERS)).status_code == 200
+        options = await client.post("/auth/login/options", json={}, headers=HEADERS)
+        data = options.json()
+        signed_in = await client.post(
+            "/auth/login/verify",
+            json={
+                "challenge_id": data["challenge_id"],
+                "credential": authenticator.assertion(data["publicKey"]),
+            },
+            headers=HEADERS,
+        )
+        assert signed_in.status_code == 200, signed_in.text
+        assert (await client.get("/me")).json()["user"]["id"] == user_id
+
+
+@pytest.mark.asyncio
+async def test_step_up_cannot_switch_accounts_and_revoked_challenge_cannot_add_key():
+    _, alice_link = await player_and_link("Alice")
+    _, bob_link = await player_and_link("Bob")
+    alice, bob = Authenticator(), Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as other:
+        await enroll(other, bob_link, bob)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        await enroll(client, alice_link, alice)
+        add_key = await client.post("/auth/register/options", json={}, headers=HEADERS)
+        step_up = await client.post("/auth/login/options", json={}, headers=HEADERS)
+        assert step_up.status_code == 200
+        assert [x["id"] for x in step_up.json()["publicKey"]["allowCredentials"]] == [
+            bytes_to_base64url(alice.credential_id)
+        ]
+        wrong_key = await client.post(
+            "/auth/login/verify",
+            json={
+                "challenge_id": step_up.json()["challenge_id"],
+                "credential": bob.assertion(step_up.json()["publicKey"]),
+            },
+            headers=HEADERS,
+        )
+        assert wrong_key.status_code in (400, 403)
+        assert (await client.post("/auth/logout", headers=HEADERS)).status_code == 200
+        new_key = Authenticator()
+        denied = await client.post(
+            "/auth/register/verify",
+            json={
+                "challenge_id": add_key.json()["challenge_id"],
+                "credential": new_key.registration(add_key.json()["publicKey"]),
+            },
+            headers=HEADERS,
+        )
+        assert denied.status_code in (401, 403)
+    async with async_session() as db:
+        assert len(list(await db.scalars(select(AuthPasskey)))) == 2
+        assert (await db.get(AuthLink, token_hash(bob_link))).consumed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_recovery_revokes_other_credentials_sessions_and_links():
+    user_id, invite = await player_and_link()
+    old = Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        await enroll(client, invite, old)
+        old_cookie = client.cookies["miootz_session"]
+        async with async_session() as db:
+            db.add(
+                WebPushSubscription(
+                    user_id=user_id,
+                    endpoint="https://push.example/device",
+                    p256dh="key",
+                    auth="secret",
+                )
+            )
+            recovery, _ = await issue_link(db, user_id, "recovery")
+            await db.commit()
+        replacement = Authenticator()
+        await enroll(client, recovery, replacement)
+        async with async_session() as db:
+            credentials = list(
+                await db.scalars(
+                    select(AuthPasskey).where(AuthPasskey.user_id == user_id)
+                )
+            )
+            assert len(credentials) == 1
+            assert credentials[0].credential_id == replacement.credential_id
+            sessions = list(
+                await db.scalars(
+                    select(AuthSession).where(AuthSession.user_id == user_id)
+                )
+            )
+            assert sum(s.revoked_at is None for s in sessions) == 1
+            assert (
+                list(
+                    await db.scalars(
+                        select(WebPushSubscription).where(
+                            WebPushSubscription.user_id == user_id
+                        )
+                    )
+                )
+                == []
+            )
+        client.cookies.set(
+            "miootz_session", old_cookie, domain=urlparse(ORIGIN).hostname, path="/"
+        )
+        assert (await client.get("/me")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_bad_origin_and_failed_ceremony_cannot_replay():
+    user_id, token = await player_and_link()
+    authenticator = Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        invalid_origin = await client.post(
+            "/auth/register/options",
+            json={"token": token},
+            headers={"Origin": "https://evil.test", "X-Miootz": "1"},
+        )
+        assert invalid_origin.status_code == 403
+        data = (
+            await client.post(
+                "/auth/register/options", json={"token": token}, headers=HEADERS
+            )
+        ).json()
+        credential = authenticator.registration(data["publicKey"])
+        valid = credential["response"]["clientDataJSON"]
+        bad_data = json.dumps(
+            {
+                "type": "webauthn.create",
+                "challenge": data["publicKey"]["challenge"],
+                "origin": "https://evil.test",
+            }
+        ).encode()
+        credential["response"]["clientDataJSON"] = bytes_to_base64url(bad_data)
+        body = {
+            "token": token,
+            "challenge_id": data["challenge_id"],
+            "credential": credential,
+        }
+        assert (
+            await client.post("/auth/register/verify", json=body, headers=HEADERS)
+        ).status_code == 400
+        credential["response"]["clientDataJSON"] = valid
+        assert (
+            await client.post("/auth/register/verify", json=body, headers=HEADERS)
+        ).status_code == 400
+    async with async_session() as db:
+        assert (await db.get(User, user_id)).webauthn_user_handle is None
+        assert (await db.get(AuthLink, token_hash(token))).consumed_at is None
+
+
+@pytest.mark.asyncio
+async def test_sensitive_actions_require_recent_passkey_and_admin_recovery_requires_cli():
+    user_id, token = await player_and_link()
+    authenticator = Authenticator()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        await enroll(client, token, authenticator)
+        async with async_session() as db:
+            session = await db.scalar(
+                select(AuthSession).where(AuthSession.user_id == user_id)
+            )
+            session.authenticated_at = utcnow() - timedelta(minutes=11)
+            admin = User(sso_display_name="Admin", is_admin=True)
+            db.add(admin)
+            await db.flush()
+            with pytest.raises(ValueError):
+                await issue_link(db, admin.id, "recovery")
+            await db.commit()
+        assert (
+            await client.post("/auth/register/options", json={}, headers=HEADERS)
+        ).status_code == 403
+        options = (
+            await client.post("/auth/login/options", json={}, headers=HEADERS)
+        ).json()
+        result = await client.post(
+            "/auth/login/verify",
+            json={
+                "challenge_id": options["challenge_id"],
+                "credential": authenticator.assertion(options["publicKey"]),
+            },
+            headers=HEADERS,
+        )
+        assert result.status_code == 200, result.text
+        assert (
+            await client.post("/auth/register/options", json={}, headers=HEADERS)
+        ).status_code == 200
+
+
+async def test_logout_only_detaches_this_browser_and_blocks_switching_players():
+    uid, invite = await player_and_link()
+    _, other_link = await player_and_link("Another player")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url=ORIGIN, headers=HEADERS
+    ) as client:
+        await enroll(client, invite, Authenticator())
+        result = await client.post("/auth/register/options", json={"token": other_link})
+        assert result.status_code == 409
+        async with async_session() as db:
+            for device in ("phone", "laptop"):
+                db.add(
+                    WebPushSubscription(
+                        user_id=uid,
+                        endpoint=f"https://push.example/{device}",
+                        auth="test",
+                        p256dh="test",
+                    )
+                )
+            await db.commit()
+        result = await client.post(
+            "/auth/logout", json={"push_endpoint": "https://push.example/phone"}
+        )
+        assert result.status_code == 200
+        assert (await client.get("/me")).status_code == 401
+    async with async_session() as db:
+        assert list(await db.scalars(select(WebPushSubscription.endpoint))) == [
+            "https://push.example/laptop"
+        ]
