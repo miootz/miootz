@@ -185,14 +185,16 @@ export function RankingsPage() {
     return () => controller.abort();
   }, [view, attributeYear, attributeSort, attributeOrder, page]);
 
-  useEffect(() => {
-    if (!loading && restoreScroll.current != null) {
+  // Restore when the new rows commit, before paint. Fast responses can batch
+  // both loading updates, so loading alone does not identify a completed sort.
+  useLayoutEffect(() => {
+    if (data && !loading && restoreScroll.current != null) {
       const main = document.getElementById("main-content");
       if (main) main.scrollTop = restoreScroll.current;
       sessionStorage.removeItem(scrollKey);
       restoreScroll.current = null;
     }
-  }, [loading, scrollKey]);
+  }, [data, loading, scrollKey]);
 
   const years = data?.available_years ?? [];
   const selected = attributeYear ?? new Date().getUTCFullYear();
