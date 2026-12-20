@@ -604,14 +604,12 @@ export function AdminPlayerDetailPage() {
 
 			{/* Access */}
 			<section className="border border-line bg-panel p-4 sm:p-6 space-y-4">
-				<h2 className="text-base sm:text-lg font-semibold text-ink">
+				<h2 className="flex items-center gap-2 text-base sm:text-lg font-semibold text-ink">
 					Access
+					{user.has_passkey && <RegisteredPasskeyIcon />}
 				</h2>
 
-
-				{user.has_passkey ? (
-					<RegisteredPasskeyIcon />
-				) : (
+				{!user.has_passkey && (
 					<p className="flex items-center gap-2 text-sm text-ink-dim">
 						<XCircle className="h-4 w-4 text-ink-faint" aria-hidden /> No Miootz passkey yet
 					</p>
