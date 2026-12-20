@@ -130,3 +130,37 @@ it.each([true, false])("limits account-bound sign-in to one retry (success %s)",
     body: JSON.stringify({ challenge_id: "second", credential }),
   }));
 });
+
+it("encodes binary user handles before an extension's JSON result loses them", async () => {
+  const userHandle = new Uint8Array([251, 255]).buffer;
+  get.mockResolvedValueOnce({
+    response: { userHandle },
+    toJSON: () => ({ ...credential, response: { userHandle: {}, signature: "signed" } }),
+  });
+  await signInWithPasskey();
+  const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+  expect(body.credential.response).toEqual({ userHandle: "-_8", signature: "signed" });
+});
+
+it("uses the verified retry path for an empty extension handle", async () => {
+  const userHandle = {};
+  get.mockResolvedValueOnce({ toJSON: () => ({ ...credential, response: { userHandle } }) });
+  await signInWithPasskey();
+  const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+  expect(body.credential.response).not.toHaveProperty("userHandle");
+});
+
+it("serializes the complete binary assertion before handing it to the API", async () => {
+  const response = {
+    userHandle: new Uint8Array([0, 1]).buffer,
+    authenticatorData: new Uint8Array([2, 255, 254, 1]).subarray(1, 3),
+    clientDataJSON: new Uint8Array([123, 125]).buffer,
+    signature: new Uint8Array([251, 255]).buffer,
+  };
+  get.mockResolvedValueOnce({ response, toJSON: () => ({ ...credential, response }) });
+  await signInWithPasskey();
+  const body = JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body));
+  expect(body.credential.response).toEqual({
+    userHandle: "AAE", authenticatorData: "__4", clientDataJSON: "e30", signature: "-_8",
+  });
+});
