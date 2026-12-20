@@ -3,79 +3,15 @@
  * Push notifications + offline outbox + stale-while-revalidate for read-only API GETs.
  */
 
-const API_CACHE = 'miootz-api-swr-v1';
 const scopePath = new URL(self.registration?.scope || self.location.origin).pathname.replace(/\/$/, '');
 const room = /^\/(squad|matchday)$/.test(scopePath) ? scopePath : '';
-const API_MAX_AGE_MS = {
-  sessionsList: 5 * 60 * 1000,
-  sessionDetail: 2 * 60 * 1000,
-  me: 10 * 60 * 1000,
-};
-
-function apiCacheMaxAge(url) {
-  const p = url.pathname.replace(/\/$/, '') || '/';
-  if (p === '/api/users/me') return API_MAX_AGE_MS.me;
-  if (p === '/api/sessions') return API_MAX_AGE_MS.sessionsList;
-  if (/^\/api\/sessions\/\d+$/.test(p)) return API_MAX_AGE_MS.sessionDetail;
-  return 0;
-}
-
-async function staleWhileRevalidate(request) {
-  const cache = await caches.open(API_CACHE);
-  const cached = await cache.match(request);
-  const maxAge = apiCacheMaxAge(new URL(request.url));
-
-  const isFresh = (res) => {
-    if (!res) return false;
-    const t = res.headers.get('sw-cached-at');
-    if (!t) return false;
-    return Date.now() - Number(t) < maxAge;
-  };
-
-  if (cached && isFresh(cached)) {
-    return cached;
-  }
-
-  try {
-    const network = await fetch(request);
-    if (network.ok && network.type === 'basic') {
-      const body = await network.clone().blob();
-      const headers = new Headers(network.headers);
-      headers.set('sw-cached-at', String(Date.now()));
-      const toStore = new Response(body, {
-        status: network.status,
-        statusText: network.statusText,
-        headers,
-      });
-      await cache.put(request, toStore.clone());
-      return toStore;
-    }
-    return network;
-  } catch (e) {
-    if (cached) return cached;
-    throw e;
-  }
-}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-self.addEventListener('fetch', (event) => {
-  // Demo rooms use their own IndexedDB; never reuse the legacy root API cache.
-  if (room) return;
-  const { request } = event;
-  if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  if (!url.pathname.startsWith('/api/')) return;
-  if (apiCacheMaxAge(url) <= 0) return;
-
-  event.respondWith(staleWhileRevalidate(request));
+  event.waitUntil(Promise.all([caches.delete('miootz-api-swr-v1'), self.clients.claim()]));
 });
 
 self.addEventListener('push', (event) => {
@@ -145,7 +81,7 @@ self.addEventListener('notificationclick', (event) => {
   // in case the worker could not reach the API.
   const reserve = token ? fetch('/api/meetups/signup-hold', {
     method: 'POST', credentials: 'omit',
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
+    headers: { 'Content-Type': 'application/json', 'X-Miootz': '1' }, body: JSON.stringify({ token }),
   }).catch(() => {}) : Promise.resolve();
   event.waitUntil(Promise.all([
     reserve,
@@ -202,14 +138,19 @@ async function processOutboxFromSw() {
   });
 
   const origin = self.location.origin;
+  const response = await fetch(`${origin}/api/me`, { credentials: 'include', cache: 'no-store' });
+  if (!response.ok) return;
+  const userId = (await response.json()).user?.id;
+  if (!Number.isInteger(userId)) return;
 
   for (const item of items) {
+    if (item.userId !== userId) continue;
     try {
       if (item.type === 'chat') {
-        const r = await fetch(`${origin}/api/sessions/${item.sessionId}/chat`, {
+        const r = await fetch(`${origin}/api/meetups/${item.meetupId}/chat`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Miootz': '1', 'X-Miootz-User': String(userId) },
           body: JSON.stringify({ message: item.message }),
         });
         if (r.ok) {
@@ -220,9 +161,9 @@ async function processOutboxFromSw() {
         const r = await fetch(`${origin}/api/ratings/`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Miootz': '1', 'X-Miootz-User': String(userId) },
           body: JSON.stringify({
-            session_id: item.sessionId,
+            meetup_id: item.meetupId,
             ratee_id: item.rateeId,
             score: item.score,
           }),

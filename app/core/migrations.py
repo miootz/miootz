@@ -999,6 +999,19 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} FLOAT"))
 
 
+    if await has_table("auth_passkeys") and not await has_column("auth_passkeys", "aaguid"):
+        await conn.execute(text("ALTER TABLE auth_passkeys ADD COLUMN aaguid VARCHAR(36)"))
+
+    if not await has_column("users", "webauthn_user_handle"):
+        await conn.execute(text("ALTER TABLE users ADD COLUMN webauthn_user_handle VARCHAR"))
+    await conn.execute(text(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_webauthn_user_handle ON users(webauthn_user_handle)"
+    ))
+    for column, kind in (("disabled_at", "DATETIME"), ("avatar_version", "VARCHAR")):
+        if not await has_column("users", column):
+            await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {kind}"))
+
+
 def _parse_sqlite_version(version: str) -> tuple[int, ...]:
     """Parse '3.35.1' -> (3, 35, 1)."""
     try:

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, LogOut, User, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock, LogOut, XCircle } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "../context/ToastContext";
 import {
@@ -18,7 +18,7 @@ import {
   type UserStats,
 } from "../api/meApi";
 import { useAuth } from "../auth/useAuth";
-import { getPocketIdUrl } from "../auth/pocketIdOidc";
+import { AccountSettings } from "../components/AccountSettings";
 import { PlayerAvatarFace } from "../components/PlayerAvatar";
 import { ProfileProgress } from "../components/ProfileProgress";
 import { ProfileScoreboard } from "../components/ProfileScoreboard";
@@ -306,7 +306,6 @@ export function ProfilePage() {
   const u = me.user;
   const displayName = u.display_name ?? u.pocket_id_sub ?? "—";
   const avatarUrl = u.avatar_url ?? undefined;
-  const pocketIdSettingsUrl = `${getPocketIdUrl()}/settings/account`;
 
   const pushEnabled = import.meta.env.PROD && pushSupported();
   const pushOn = pushEndpoint != null && pushDevices.some((device) => device.endpoint === pushEndpoint);
@@ -408,18 +407,10 @@ export function ProfilePage() {
               {error && <p className="text-sm text-danger" role="alert">{error}</p>}
             </div>
 
-            <div className="mt-4 border-t border-line pt-2">
-              <a
-                href={pocketIdSettingsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex min-h-11 items-center gap-2 text-sm font-medium text-ink-dim hover:text-ink transition-colors"
-                aria-label="Account settings in Pocket ID (opens in a new tab)"
-              >
-                <User className="h-4 w-4" aria-hidden />
-                Account settings
-                <ExternalLink className="ml-auto h-4 w-4" aria-hidden />
-              </a>
+            <div className="mt-4 border-t border-line pt-4">
+              <CollapsibleSection title="Account settings">
+                <AccountSettings />
+              </CollapsibleSection>
             </div>
           </section>
 

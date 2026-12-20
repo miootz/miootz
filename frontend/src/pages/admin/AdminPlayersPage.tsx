@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import {
 	Check,
 	ChevronRight,
-	Copy,
 	Loader2,
 	Mail,
 	Plus,
@@ -128,15 +127,6 @@ export function AdminPlayersPage() {
 			setUserError(err instanceof Error ? err.message : "Player creation failed");
 		} finally {
 			setUserLoading(false);
-		}
-	}
-
-	async function copyLink(url: string) {
-		try {
-			await navigator.clipboard.writeText(url);
-			showToast("Copied to clipboard.", "success");
-		} catch {
-			/* ignore */
 		}
 	}
 
@@ -304,13 +294,13 @@ export function AdminPlayersPage() {
 														Admin
 													</span>
 												)}
-												{user.has_pocket_id ? (
+												{user.has_passkey ? (
 													<span className="inline-flex items-center bg-team-a/15 px-2 py-0.5 text-xs font-medium text-team-a">
-														Pocket ID linked
+														Passkey registered
 													</span>
 												) : (
 													<span className="inline-flex items-center bg-raised px-2 py-0.5 text-xs font-medium text-ink-dim">
-														Not linked
+														No passkey
 													</span>
 												)}
 											</span>
@@ -352,20 +342,20 @@ export function AdminPlayersPage() {
 					<ul className="divide-y divide-line border border-line bg-panel">
 						{inviteHistory.map((row) => {
 							const expired = new Date(row.expires_at) < new Date();
-							const name = `${row.first_name} ${row.last_name}`;
+							const name = row.display_name;
 							return (
-								<li key={row.token} className="px-3 py-3 sm:px-4 hover:bg-raised transition-colors">
+								<li key={`${row.user_id}-${row.created_at}-${row.purpose}`} className="px-3 py-3 sm:px-4 hover:bg-raised transition-colors">
 									<div className="flex items-center gap-3">
 										<span className="min-w-0 flex-1">
 											<span className="block truncate text-sm font-medium text-ink">{name}</span>
 											<span className="mt-0.5 block text-xs text-ink-faint tabular-nums">
-												{new Date(row.created_at).toLocaleDateString()} → {new Date(row.expires_at).toLocaleDateString()}
+												{row.purpose === "recovery" ? "Recovery" : "Invite"} · {new Date(row.created_at).toLocaleDateString()} → {new Date(row.expires_at).toLocaleDateString()}
 											</span>
 										</span>
 										<span className="shrink-0">
 											{row.used ? (
 												<span className="inline-flex items-center gap-1 text-xs font-medium text-team-a">
-													<Check className="h-3.5 w-3.5" aria-hidden /> Used
+													<Check className="h-3.5 w-3.5" aria-hidden /> Closed
 												</span>
 											) : expired ? (
 												<span className="inline-flex items-center gap-1 text-xs font-medium text-ink-faint">
@@ -377,14 +367,7 @@ export function AdminPlayersPage() {
 												</span>
 											)}
 										</span>
-										<button
-											type="button"
-											onClick={() => void copyLink(row.invite_link)}
-											className="inline-flex min-h-11 items-center gap-1 border border-line px-2 py-1 text-xs font-medium text-ink-dim hover:bg-raised hover:text-ink transition-colors"
-										>
-											<Copy className="h-3 w-3" aria-hidden />
-											Copy
-										</button>
+
 									</div>
 								</li>
 							);

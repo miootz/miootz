@@ -77,7 +77,7 @@ it("shows only Base Rating when computed scores are disabled", async () => {
 });
 
 
-it("restores the main content scroll after sorting and returning from a player", async () => {
+it.each(["immediate", "delayed"])("restores scroll after a %s sort and returning from a player", async (timing) => {
   const row = {
     rank: 1, user: { id: 1, display_name: "Sam Vale", avatar_url: null },
     attendances: 3, goals: 1, own_goals: 0, assists: 0, clean_sheets: 0,
@@ -106,14 +106,19 @@ it("restores the main content scroll after sorting and returning from a player",
   const main = document.getElementById("main-content")!;
   await screen.findByRole("button", { name: "Sort by Goals scored" });
   main.scrollTop = 320;
-  let finishSort!: (value: unknown) => void;
-  const sorted = new Promise((resolve) => { finishSort = resolve; });
+  const response = {
+    year: 2026, available_years: [2026], total: 1, rows: [row], night: null, highlights: {},
+  };
+  let finishSort!: (value: typeof response) => void;
+  const sorted = new Promise<typeof response>((resolve) => { finishSort = resolve; });
   fetchRankings.mockReturnValueOnce(sorted);
+  if (timing === "immediate") finishSort(response);
   fireEvent.click(screen.getByRole("button", { name: "Sort by Goals scored" }));
   main.scrollTop = 0;
-  await act(async () => finishSort({
-    year: 2026, available_years: [2026], total: 1, rows: [row], night: null, highlights: {},
-  }));
+  if (timing === "delayed") {
+    expect(main.querySelector('[aria-busy="true"]')).toBeTruthy();
+    await act(async () => finishSort(response));
+  }
   await waitFor(() => expect(main.scrollTop).toBe(320));
   fireEvent.click(screen.getByRole("link", { name: "Player" }));
   main.scrollTop = 0;

@@ -10,6 +10,8 @@ def get_avatar_url(pocket_id_sub: str | None) -> str | None:
     (guest plus-ones get ``guest.<uuid>`` subs) have no Pocket ID profile,
     so they must not produce a URL that would 404.
     """
+    if settings.AUTH_MODE == "native":
+        return None
     if not pocket_id_sub or pocket_id_sub.startswith("guest."):
         return None
     base = (settings.POCKET_ID_APP_URL or "").rstrip("/")

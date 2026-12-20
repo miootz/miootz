@@ -12,6 +12,7 @@ vi.mock("../../api/adminApi", () => ({
   adminGetPlayerHistory, adminUpdateUser, adminGetRatingBreakdown,
   adminDeleteUser: vi.fn(), adminGenerateInvite: vi.fn(),
 }));
+vi.mock("../../auth/useAuth", () => ({ useAuth: () => ({ authMode: "demo" }) }));
 vi.mock("../../context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 
 describe("AdminPlayerDetailPage", () => {
@@ -52,7 +53,7 @@ describe("AdminPlayerDetailPage", () => {
     await waitFor(() => expect(adminUpdateUser).toHaveBeenCalledWith(1, {
       display_name: "Sam Vale", seed_skill: 0, dri: 4.2,
       sho_override: 1, pas_override: null, def_override: 5,
-      primary_specialty: "DEF", secondary_specialty: null, is_admin: false,
+      primary_specialty: "DEF", secondary_specialty: null,
     }));
   });
 

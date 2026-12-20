@@ -21,7 +21,10 @@ vi.mock('../offline/db', () => ({
   cacheDelete: vi.fn().mockResolvedValue(undefined),
   cacheGet: vi.fn().mockResolvedValue(undefined),
   cachePut: vi.fn().mockResolvedValue(undefined),
+  clearCachedData: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock('../offline/outbox', () => ({ processOutbox: vi.fn().mockResolvedValue({ sent: 0, failed: 0 }) }));
 
 const tokens = {
   accessToken: 'test-access-token',
@@ -63,11 +66,14 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
 });
 
-it('confirms the new session before opening the requested protected route', async () => {
+it('confirms the legacy session before asking the player to create a passkey', async () => {
   sessionStorage.setItem('miootz_return_path', '/rankings?year=all');
+  sessionStorage.setItem('miootz_migration_ready', '1');
   let respond!: (response: Response) => void;
   const profile = new Promise<Response>((resolve) => { respond = resolve; });
-  const fetchMock = vi.fn().mockReturnValue(profile);
+  const fetchMock = vi.fn((url: string) => url.endsWith('/auth/config')
+    ? Promise.resolve(Response.json({ auth_mode: 'transition' }))
+    : profile);
   vi.stubGlobal('fetch', fetchMock);
   openApp('/auth/callback?code=test');
 
@@ -81,25 +87,25 @@ it('confirms the new session before opening the requested protected route', asyn
   expect(localStorage.getItem('miootz_tokens')).toBeNull();
 
   respond(Response.json({ user: { id: 1 }, is_admin: true }));
-  expect(await screen.findByRole('heading', { name: 'Rankings ?year=all' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Set up your passkey' })).toBeInTheDocument();
   expect(handleCallback).toHaveBeenCalledOnce();
   expect(localStorage.getItem('miootz_tokens')).toBe(JSON.stringify(tokens));
   expect(authorize).not.toHaveBeenCalled();
 });
 
-it.each(['/auth/callback?code=test', '/rankings'])(
-  'stops automatic sign-in when the API rejects the session on %s',
-  async (path) => {
-    if (path === '/rankings') localStorage.setItem('miootz_tokens', JSON.stringify(tokens));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })));
-    openApp(path);
+it('clears stale legacy tokens and shows native sign-in', async () => {
+  localStorage.setItem('miootz_tokens', JSON.stringify(tokens));
+  const fetchMock = vi.fn((url: string) => Promise.resolve(url.endsWith('/auth/config')
+    ? Response.json({ auth_mode: 'native' })
+    : new Response(null, { status: 401 })));
+  vi.stubGlobal('fetch', fetchMock);
+  openApp('/rankings');
 
-    expect(await screen.findByText('Miootz could not verify this sign-in. Please sign in again.'))
-      .toBeInTheDocument();
-    expect(localStorage.getItem('miootz_tokens')).toBeNull();
-    expect(authorize).not.toHaveBeenCalled();
-  },
-);
+  expect(await screen.findByRole('button', { name: 'Sign in with passkey' })).toBeInTheDocument();
+  expect(localStorage.getItem('miootz_tokens')).toBeNull();
+  expect(fetchMock).toHaveBeenCalledWith('/api/me', expect.objectContaining({ headers: { Accept: 'application/json' } }));
+  expect(authorize).not.toHaveBeenCalled();
+});
 
 it('restores the selected room session without reading the other room token', async () => {
   vi.stubEnv('VITE_DEMO', '1');
@@ -126,6 +132,7 @@ it('keeps the profile header and positions in sync with successful saves', async
     },
   };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/auth/config') return Response.json({ auth_mode: 'native' });
     if (url === '/api/me') return Response.json(profile);
     if (url === '/api/users/me' && init?.method === 'PATCH') {
       return init.body === '{"primary_specialty":"GK"}'

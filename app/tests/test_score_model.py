@@ -5,7 +5,7 @@ Audit findings 2, 3, 4, 6.
 """
 
 from datetime import datetime, timedelta, UTC
-from unittest.mock import AsyncMock
+
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -222,18 +222,14 @@ async def test_reset_zeroes_score_and_keeps_it_zero():
 
 
 @pytest.mark.asyncio
-async def test_delete_user_cleans_child_rows(monkeypatch):
+async def test_delete_user_cleans_child_rows(admin_session):
     """FK enforcement: deleting a member leaves no orphan rows (finding 6)."""
-    import app.api.users as users_api
-
-    monkeypatch.setattr(
-        users_api, "delete_user", AsyncMock(return_value=True), raising=False
-    )
     async with await client() as ac:
         sid, _mid, _ids = await make_live_setup(ac, ["p1", "p2"])
         async with AsyncSession(engine) as db:
             p1_id = await user_id_by_sub(db, "p1-uuid")
 
+        await admin_session(ac)
         r = await ac.delete(f"/users/{p1_id}", headers=hdr("admin"))
         assert r.status_code == 200, r.text
 

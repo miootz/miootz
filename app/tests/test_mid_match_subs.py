@@ -71,14 +71,9 @@ async def make_running_match(ac: AsyncClient, *, with_sidelines: bool = False):
             .where(Meetup.id == sid)
             .values(start_time=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=15))
         )
+        # Seed the attending match administrator without a separate passkey ceremony.
+        await db.execute(update(User).where(User.id == ids["p1"]).values(is_admin=True))
         await db.commit()
-
-    # p1 attends AND administers: the swap is admin-gated but lease-held,
-    # and the lease only goes to present members.
-    r = await ac.patch(
-        f"/users/{ids['p1']}", json={"is_admin": True}, headers=hdr("admin")
-    )
-    assert r.status_code == 200, r.text
 
     if with_sidelines:
         groups = (tokens[:4], tokens[4:9], tokens[9:])

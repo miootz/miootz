@@ -1,6 +1,7 @@
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Response, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import (
     audit,
+    auth,
     data_export,
     game_templates,
     invites,
@@ -20,7 +22,8 @@ from app.api import (
     users_stats,
     users,
 )
-from app.api.middleware import PocketIdAuthMiddleware
+from app.api.middleware import AuthMiddleware
+from app.api.passkey_host import router as passkey_host_router
 from app.api.rate_limit import limiter
 from app.core.config import settings
 from app.core.database import Base, engine, get_db, init_db
@@ -32,14 +35,21 @@ from app.models import match_goal  # noqa: F401 — MatchGoal
 from app.models import web_push_subscription  # noqa: F401
 from app.models import user_notification_preference  # noqa: F401
 from app.core.migrations import run_sqlite_migrations
+from app.services.native_auth import check_imported_rp, relying_party
 from app.services.recurrence_scheduler import sync_game_template_jobs_from_db
 from app.services.scheduler_setup import shutdown_scheduler, start_scheduler
-from app.services.rating_settings import RatingSettings, get_rating_settings, selected_rating
+from app.services.rating_settings import (
+    RatingSettings,
+    get_rating_settings,
+    selected_rating,
+)
 from app.services.skill_service import refresh_player_skills
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.AUTH_MODE != "demo":
+        relying_party()
     await init_db()
     from app.core.audit_db import init_audit_db
 
@@ -48,24 +58,22 @@ async def lifespan(app: FastAPI):
         await conn.run_sync(Base.metadata.create_all)
         await run_sqlite_migrations(conn)
         async with AsyncSession(bind=conn) as db:
+            await check_imported_rp(db)
             if await db.get(RatingSettings, 1) is None:
                 db.add(RatingSettings(id=1))
                 await db.flush()
             await refresh_player_skills(db)
             await db.flush()
 
-    # Fail fast on a Pocket ID config that would silently skip iss/aud checks.
-    from app.services.pocket_id_jwt import assert_oidc_config
+    if settings.AUTH_MODE == "transition":
+        from app.services.pocket_id_jwt import assert_oidc_config
 
-    assert_oidc_config()
-
-    # Pre-fetch Pocket ID JWKS so the first auth request isn't blocked
-    try:
-        from app.services.pocket_id_jwt import _fetch_jwks
-
-        await _fetch_jwks()
-    except Exception:
-        pass  # non-fatal — will be retried on first auth request
+        assert_oidc_config()
+        if not (
+            settings.POCKET_ID_INTERNAL_URL
+            and (settings.POCKET_ID_STATIC_API_KEY or settings.POCKET_ID_API_KEY)
+        ):
+            raise RuntimeError("Transition requires the Pocket ID directory API")
 
     start_scheduler()
     await sync_game_template_jobs_from_db()
@@ -73,7 +81,7 @@ async def lifespan(app: FastAPI):
     shutdown_scheduler()
 
 
-app = FastAPI(title=settings.PROJECT_NAME, version="1.7.0", lifespan=lifespan)
+app = FastAPI(title=settings.PROJECT_NAME, version="2.0.0", lifespan=lifespan)
 
 # Rate limiting (slowapi, in-memory per-process store; single uvicorn worker).
 app.state.limiter = limiter
@@ -103,10 +111,26 @@ if _cors:
 
 _hosts = [h.strip() for h in settings.TRUSTED_HOSTS.split(",") if h.strip()]
 if _hosts:
+    if settings.WEBAUTHN_RP_ID:
+        _hosts.append(settings.WEBAUTHN_RP_ID)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=_hosts)
 
-app.add_middleware(PocketIdAuthMiddleware)
+app.add_middleware(AuthMiddleware)
 
+
+@app.middleware("http")
+async def private_identity_responses(request: Request, call_next):
+    response = await call_next(request)
+    if (
+        request.url.path.startswith(("/auth/", "/invites/", "/users/"))
+        or request.url.path == "/me"
+    ):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
+app.include_router(passkey_host_router)
+app.include_router(auth.router)
 app.include_router(invites.router)
 app.include_router(audit.router)
 app.include_router(data_export.router)
@@ -118,6 +142,31 @@ app.include_router(ratings.router)
 app.include_router(rating_settings.router)
 app.include_router(users_stats.router)
 app.include_router(rankings.router)
+
+
+@app.get("/auth/config")
+async def auth_config():
+    return JSONResponse(
+        {"auth_mode": settings.AUTH_MODE}, headers={"Cache-Control": "no-store"}
+    )
+
+
+@app.post("/auth/migration/nonce")
+@limiter.limit("10 per minute")
+async def migration_nonce(request: Request, response: Response):
+    if settings.AUTH_MODE != "transition":
+        raise HTTPException(404)
+    nonce = secrets.token_urlsafe(32)
+    response.set_cookie(
+        "miootz_migration",
+        nonce,
+        max_age=300,
+        httponly=True,
+        secure=relying_party()[1].startswith("https://"),
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"nonce": nonce}
 
 
 @app.get("/health")
@@ -132,7 +181,9 @@ async def get_me(request: Request, db: AsyncSession = Depends(get_db)):
     user = request.state.user
     rating_settings = await get_rating_settings(db)
     return {
+        "auth_mode": settings.AUTH_MODE,
         "user": {
+            "has_passkey": user.has_passkey,
             "id": user.id,
             "pocket_id_sub": user.pocket_id_sub,
             "display_name": getattr(request.state, "sso_display_name", None),

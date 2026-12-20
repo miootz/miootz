@@ -470,7 +470,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
   }, [latestId, verifiedThrough]);
 
   useEffect(() => {
-    if (!verifiedThrough || !myUserId || !tokens?.accessToken) return;
+    if (!verifiedThrough || !myUserId) return;
     const read = Math.min(readThrough, verifiedThrough);
     let cancelled = false;
     let retry: ReturnType<typeof setTimeout>;
@@ -661,7 +661,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newMessage.trim();
-    if (!trimmed) return;
+    if (!trimmed || myUserId == null) return;
     if (trimmed.length > MAX_MESSAGE_LENGTH) return;
 
     setSendError(null);
@@ -670,6 +670,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
       try {
         await enqueueOutbox({
           type: "chat",
+          userId: myUserId,
           meetupId,
           message: trimmed,
         });
@@ -698,7 +699,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
         setNewMessage("");
         flushTypingFalse();
         hapticLight();
-        void processOutbox();
+        void processOutbox(myUserId);
       } else {
         const errBody = await response.text();
         setSendError(errBody || "Failed to send message");

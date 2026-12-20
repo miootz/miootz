@@ -35,7 +35,7 @@ it('signals only trusted foreground interaction, throttles it, and removes liste
   interaction({ isTrusted: true } as Event);
   expect(fetch).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledWith('/matchday/api/demo/activity', expect.objectContaining({
-    method: 'POST', headers: { Authorization: 'Bearer matchday-token' },
+    method: 'POST', headers: { Authorization: 'Bearer matchday-token', 'X-Miootz': '1' },
   }));
   vi.advanceTimersByTime(30_000);
   interaction({ isTrusted: true } as Event);

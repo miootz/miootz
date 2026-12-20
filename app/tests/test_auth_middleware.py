@@ -14,6 +14,8 @@ from app.core.timeutil import utcnow
 
 from app.models.user import User
 
+REAL_AUTH_GATE = True
+
 
 @pytest.fixture(scope="function")
 async def setup_user():
@@ -118,33 +120,13 @@ async def test_background_sync_refreshes_member_name_after_five_minutes(setup_us
 
 
 @pytest.mark.asyncio
-async def test_jit_provisions_new_user_with_groups(setup_user):
-    """New Pocket ID user with groups should get provisioned."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get(
-            "/me",
-            headers={"Authorization": "Bearer newusertoken"},
-        )
-    assert r.status_code == 200
-    body = r.json()
-    assert body["user"]["display_name"] == "New SSO User"
-    assert body["user"]["pocket_id_sub"] == "new-sso-user-uuid"
-
-
-@pytest.mark.asyncio
-async def test_jit_rejects_user_without_groups(setup_user):
-    """New Pocket ID user with no groups should get 403."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get(
-            "/me",
-            headers={"Authorization": "Bearer noinvitetoken"},
-        )
+@pytest.mark.parametrize("token", ["newusertoken", "noinvitetoken"])
+async def test_unknown_legacy_account_needs_invitation(setup_user, token):
+    """A directory group alone cannot create or recreate a deleted player."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.get("/me", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 403
-    assert "group" in r.json()["detail"].lower()
+    assert "invite" in r.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

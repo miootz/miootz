@@ -2,21 +2,21 @@
 
 Thanks for your interest! Miootz is a self-hostable meetup scheduler:
 FastAPI backend + React/Vite frontend + Docker Compose with Traefik and
-Pocket ID (passkey-only OIDC). Push notifications use Web Push (VAPID) —
+native passkeys. Push notifications use Web Push (VAPID) —
 there is no mail server in this stack.
 
 ## Development Setup
 
 **Don't duplicate the setup docs — read
 [`INITIAL_SETUP.md`](./INITIAL_SETUP.md) first.** It covers hosts, `.env`
-files, Pocket ID bootstrap, and starting the stack. Key points it already
+files, passkey bootstrap, and starting the stack. Key points it already
 explains in full:
 
 - Compose interpolation needs the env files to exist **before**
   `docker compose up` (`cp .env.example .env`, and `cp .env.dev.example
   .env.dev` for dev).
-- Hostnames are parameterized as `${AUTH_DOMAIN}` / `${API_DOMAIN}` /
-  `${APP_DOMAIN}` from those env files.
+- Hostnames are parameterized as `${API_DOMAIN}` and `${APP_DOMAIN}`.
+  The optional Pocket ID transition also uses `${AUTH_DOMAIN}`.
 
 ## Toolchain Versions
 
@@ -24,7 +24,7 @@ explains in full:
 | --- | --- | --- |
 | Python | 3.14+ | `.python-version` pins `3.14`; managed with [`uv`](https://docs.astral.sh/uv/) |
 | Node.js | 22+ | Used by the frontend and CI |
-| Docker + Compose | current stable | Runs Traefik + Pocket ID |
+| Docker + Compose | current stable | Runs Traefik + Miootz |
 
 ## Running the App
 
@@ -75,7 +75,7 @@ We use [Conventional Commits](https://www.conventionalcommits.org/):
 ```text
 feat: add waitlist position to push notification
 fix: avoid duplicate signups when tapping a notification twice
-docs: clarify Pocket ID bootstrap steps in INITIAL_SETUP
+docs: clarify passkey bootstrap steps in INITIAL_SETUP
 chore: update the dependency lockfile
 ```
 

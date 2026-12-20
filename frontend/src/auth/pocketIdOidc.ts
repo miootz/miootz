@@ -54,7 +54,7 @@ const OIDC_CLIENT_ID =
 
 const REDIRECT_URI = `${window.location.origin}/auth/callback`;
 
-const OIDC_SCOPE = "openid email profile groups";
+const OIDC_SCOPE = "openid profile groups";
 
 // ── Cached OIDC discovery ──────────────────────────────────────────────────
 interface OidcEndpoints {
@@ -173,7 +173,7 @@ export interface OidcTokens {
 const _CODE_VERIFIER_KEY = roomStorageKey("miootz_pkce_verifier");
 const _OIDC_STATE_KEY = roomStorageKey("miootz_oidc_state");
 
-export async function authorize(): Promise<void> {
+export async function authorize(nonce?: string): Promise<void> {
   const endpoints = await discoverEndpoints();
   const verifier = generateCodeVerifier();
   const challenge = await computeCodeChallenge(verifier);
@@ -191,6 +191,12 @@ export async function authorize(): Promise<void> {
     code_challenge_method: "S256",
     state,
   });
+
+  if (nonce) {
+    params.set("nonce", nonce);
+    params.set("prompt", "login");
+    params.set("max_age", "0");
+  }
 
   // Allowlisted: full redirect URL re-validated against the issuer origin
   // (params are internally generated PKCE values, never user input).

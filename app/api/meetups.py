@@ -207,8 +207,7 @@ class PlusOneCreate(BaseModel):
 class PlusOneClaim(BaseModel):
     """Claim a plus-one guest reservation.
 
-    The guest must already have a Pocket ID account.
-    Their pocket_id_sub is extracted from the auth middleware.
+    The signed-in member is resolved by the authentication middleware.
     """
 
 
@@ -2067,18 +2066,32 @@ async def delete_meetup(
     return {"status": "deleted"}
 
 
+async def _stream_active(request: Request) -> bool:
+    """Stop sending events after session expiry, account disablement or logout."""
+    if await request.is_disconnected():
+        return False
+    if getattr(request.state, "session_id", None) is None:
+        return True  # demo bearer
+    from app.core.database import async_session
+    from app.services.native_auth import resolve_session
+
+    async with async_session() as db:
+        return await resolve_session(db, request, touch=False) is not None
+
+
 def _meetup_events_stream(meetup_id: int | None, request: Request):
     async def event_generator():
         queue = await meetup_data_manager.subscribe(meetup_id)
         try:
             while True:
-                if await request.is_disconnected():
-                    break
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=15)
-                    yield f"data: {json.dumps(data)}\n\n"
+                    payload = f"data: {json.dumps(data)}\n\n"
                 except TimeoutError:
-                    yield ": ping\n\n"  # keep-alive, ignored by EventSource
+                    payload = ": ping\n\n"
+                if not await _stream_active(request):
+                    break
+                yield payload
         finally:
             await meetup_data_manager.unsubscribe(meetup_id, queue)
 
@@ -2114,13 +2127,14 @@ async def chat_events(meetup_id: int, request: Request):
         queue = await chat_manager.subscribe(meetup_id)
         try:
             while True:
-                if await request.is_disconnected():
-                    break
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=15)
-                    yield f"data: {json.dumps(data)}\n\n"
+                    payload = f"data: {json.dumps(data)}\n\n"
                 except TimeoutError:
-                    yield ": ping\n\n"  # keep-alive, ignored by EventSource
+                    payload = ": ping\n\n"
+                if not await _stream_active(request):
+                    break
+                yield payload
         finally:
             await chat_manager.unsubscribe(meetup_id, queue)
 
@@ -2603,7 +2617,7 @@ async def claim_plus_one(
 ):
     """Claim a plus-one reservation.
 
-    The guest must be authenticated via Pocket ID.
+    The guest must be signed in.
     The reserved attendance is transferred to the guest's existing member account.
     """
     if not request.state.user:
