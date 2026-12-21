@@ -4,9 +4,12 @@ import { apiFetch } from "../api/client";
 import { MeetupChat } from "./MeetupChat";
 
 vi.mock("../api/client", () => ({ apiFetch: vi.fn() }));
-vi.mock("../api/meetupsApi", () => ({ meetupChatEventsUrl: () => "/events" }));
+vi.mock("../api/meetupsApi", () => ({
+  meetupChatEventsUrl: () => "/events",
+  fetchMeetupDetail: async () => ({ attendees: [] }),
+}));
 vi.mock("../auth/useAuth", () => ({
-  useAuth: () => ({ me: { user: { id: 1 } }, tokens: { accessToken: "test" } }),
+  useAuth: () => ({ me: { user: { id: 1, avatar_url: "/api/users/1/avatar?v=1" } }, tokens: { accessToken: "test" } }),
 }));
 vi.mock("../context/ToastContext", () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock("../stores/meetupChatCache", () => ({
@@ -57,4 +60,14 @@ it("acknowledges delivery in a background tab and marks read only in the foregro
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(
     "/meetups/42/chat/receipt", expect.objectContaining({ body: '{"delivered_id":8,"read_id":8}' }),
   ));
+});
+
+it("shows the viewer's own avatar on their messages", async () => {
+  vi.stubGlobal("EventSource", class { close() {} });
+  vi.mocked(apiFetch).mockResolvedValue(Response.json([
+    { id: 9, user_id: 1, username: "Me", message: "Mine", created_at: "2026-11-27T18:00:00Z", avatar_url: null },
+  ]));
+  const { container } = render(<MeetupChat meetupId="42" standalone />);
+  await screen.findByText("Mine");
+  expect(container.querySelector('img[src="/api/users/1/avatar?v=1"]')).not.toBeNull();
 });

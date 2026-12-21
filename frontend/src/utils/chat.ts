@@ -76,9 +76,9 @@ export function groupMessages(
         showAvatar: true,
       };
     } else if (currentGroup) {
+      // Keep showHeader/showAvatar: the header belongs to the whole group,
+      // not just its first message (avatar must stay visible for groups).
       currentGroup.messages.push({ id: msg.id, text: msg.text, time: msg.time });
-      currentGroup.showHeader = false;
-      currentGroup.showAvatar = false;
     }
   }
 

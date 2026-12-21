@@ -17,6 +17,7 @@ import {
 import { apiFetch } from "../api/client";
 import { mediaUrl } from "../api/meApi";
 import {
+  fetchMeetupDetail,
   postMeetupChatTyping,
   meetupChatEventsUrl,
 } from "../api/meetupsApi";
@@ -213,7 +214,7 @@ function MessageGroup({ group, receipts }: { group: ChatMessageGroup; receipts: 
                 mine ? bubbleMine : bubbleOther
               }`}
             >
-              {group.messages[0].text}
+              <MentionText text={group.messages[0].text} />
               {mine && <MessageReceipt receipt={receipts[group.messages[0].id]} />}
             </div>
           </div>
@@ -226,7 +227,7 @@ function MessageGroup({ group, receipts }: { group: ChatMessageGroup; receipts: 
                   mine ? bubbleMine : bubbleOther
                 }`}
               >
-                {m.text}
+                <MentionText text={m.text} />
                 {mine && <MessageReceipt receipt={receipts[m.id]} />}
               </div>
             ))}
@@ -261,6 +262,22 @@ function ScrollToBottomFab({ onClick }: { onClick: () => void }) {
     >
       <ArrowDown className="w-4 h-4" />
     </button>
+  );
+}
+
+/** Bold `@Name` tokens so mentions stand out in bubbles. */
+function MentionText({ text }: { text: string }) {
+  const parts = text.split(/(@\S+)/g);
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.startsWith("@") && part.length > 1 ? (
+          <strong key={i} className="font-semibold">{part}</strong>
+        ) : (
+          <React.Fragment key={i}>{part}</React.Fragment>
+        ),
+      )}
+    </>
   );
 }
 
@@ -306,6 +323,45 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
     Map<number, ReturnType<typeof setTimeout>>
   >(new Map());
   const [typingByUser, setTypingByUser] = useState<Record<number, string>>({});
+  const [members, setMembers] = useState<Array<{ user_id: number; display_name: string }>>([]);
+  const [mentionActive, setMentionActive] = useState(-1);
+
+  // Members list for @-mention autocomplete.
+  useEffect(() => {
+    let cancelled = false;
+    fetchMeetupDetail(Number(meetupId))
+      .then((d) => {
+        if (!cancelled) setMembers(d.attendees.map((a) => ({ user_id: a.user_id, display_name: a.display_name })));
+      })
+      .catch(() => { if (!cancelled) setMembers([]); });
+    return () => { cancelled = true; };
+  }, [meetupId]);
+
+  /** Open `@` token at the caret, if any: {start, query} or null. */
+  const mentionToken = (value: string, caret: number) => {
+    const before = value.slice(0, caret);
+    const at = before.lastIndexOf("@");
+    if (at < 0 || (at > 0 && /[\w@]/.test(before[at - 1]))) return null;
+    const query = before.slice(at + 1);
+    if (/\s/.test(query)) return null;
+    return { start: at, query };
+  };
+  const mentionSuggestions = useMemo(() => {
+    const token = mentionToken(newMessage, inputRef.current?.selectionStart ?? newMessage.length);
+    if (!token) return [];
+    return members
+      .filter((m) => m.user_id !== myUserId && m.display_name.toLowerCase().includes(token.query.toLowerCase()))
+      .slice(0, 6);
+  }, [newMessage, members, myUserId]);
+
+  const pickMention = (name: string) => {
+    const caret = inputRef.current?.selectionStart ?? newMessage.length;
+    const token = mentionToken(newMessage, caret) ?? { start: caret, query: "" };
+    const next = `${newMessage.slice(0, token.start)}@${name} ${newMessage.slice(caret)}`;
+    setNewMessage(next.slice(0, MAX_MESSAGE_LENGTH));
+    setMentionActive(-1);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
   useEffect(() => {
     const preview = previewRef.current;
@@ -711,6 +767,14 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (mentionSuggestions.length) {
+      if (e.key === "ArrowDown") { e.preventDefault(); setMentionActive((a) => (a + 1) % mentionSuggestions.length); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setMentionActive((a) => (a <= 0 ? mentionSuggestions.length - 1 : a - 1)); return; }
+      if ((e.key === "Enter" || e.key === "Tab") && mentionActive >= 0) {
+        e.preventDefault(); pickMention(mentionSuggestions[mentionActive].display_name); return;
+      }
+      if (e.key === "Escape") { setMentionActive(-1); return; }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       e.currentTarget.form?.requestSubmit();
@@ -728,16 +792,8 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
     time: Date;
   }> = messages.map((m) => {
     const mine = myUserId != null && m.user_id === myUserId;
-    // SAFETY: /me `user` is loose backend JSON; profile_pic is an optional
-    // avatar path not yet reflected in the MeResponse TS type. Both reads
-    // null-check before use, so a missing key is safe.
-    const meUser = me as unknown as Record<string, unknown> | null;
-    const cropped =
-      mine &&
-      me != null &&
-      (meUser as Record<string, unknown>)?.profile_pic != null
-        ? String((meUser as Record<string, unknown>).profile_pic)
-        : m.avatar_url;
+    // Own avatar comes from /me (freshest upload); others from the message.
+    const cropped = mine ? (me?.user.avatar_url ?? m.avatar_url) : m.avatar_url;
     return {
       id: m.id,
       userId: m.user_id,
@@ -804,7 +860,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
                   <div key={m.id} className="flex gap-2">
                     <Avatar url={m.avatarUrl} username={m.username} />
                     <div className="min-w-0 max-w-[85%] border border-line bg-panel px-3 py-1.5 text-sm text-ink wrap-anywhere">
-                      {m.text}
+                      <MentionText text={m.text} />
                     </div>
                   </div>
                 ))
@@ -825,7 +881,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
       <section
         aria-label="Chat"
         className={`max-w-2xl mx-auto w-full ${
-          fillHeight ? "h-full" : ""
+          standalone || fillHeight ? "h-full" : ""
         } ${standalone || isExpanded ? "max-md:block" : "hidden"} md:block ${
           isExpanded && !standalone
             ? "max-md:fixed max-md:inset-0 max-md:z-[45] max-md:max-w-none max-md:p-2 max-md:bg-board/60"
@@ -834,7 +890,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
       >
       <div
         className={`relative bg-panel border border-line overflow-hidden flex flex-col ${
-          fillHeight ? "md:h-full" : "h-[min(75vh,600px)]"
+          standalone ? "h-full" : fillHeight ? "md:h-full" : "h-[min(75vh,600px)]"
         } ${isExpanded ? "max-md:h-[calc(100dvh-1rem)]" : ""}`}
       >
         <div className={`shrink-0 justify-end border-b border-line px-2 md:hidden ${standalone ? "hidden" : "flex"}`}>
@@ -926,18 +982,36 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
               </div>
             )}
           </div>
-          <input
-            ref={inputRef}
-            type="text"
-            value={newMessage}
-            onChange={(e) => onMessageInputChange(e.target.value)}
-            onBlur={() => flushTypingFalse()}
-            onKeyDown={handleKeyDown}
-            placeholder="Type a message…"
-            maxLength={MAX_MESSAGE_LENGTH + 10}
-            className="flex-1 min-w-0 px-3 py-2 border border-line bg-raised text-ink text-sm focus:outline-hidden focus:ring-2 focus:ring-live focus:border-transparent transition-shadow placeholder:text-ink-faint"
-            aria-label="Chat message"
-          />
+          <div className="relative flex-1 min-w-0">
+            {mentionSuggestions.length > 0 && (
+              <ul role="listbox" aria-label="Mention a member" className="absolute bottom-full left-0 z-20 mb-2 w-56 border border-line bg-panel shadow-lg">
+                {mentionSuggestions.map((m, i) => (
+                  <li key={m.user_id}>
+                    <button type="button" role="option" aria-selected={i === mentionActive}
+                      onMouseDown={(e) => { e.preventDefault(); pickMention(m.display_name); }}
+                      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${i === mentionActive ? "bg-raised" : ""}`}>
+                      <Avatar username={m.display_name} />
+                      <span className="truncate">@{m.display_name}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <input
+              ref={inputRef}
+              type="text"
+              value={newMessage}
+              onChange={(e) => { setMentionActive(-1); onMessageInputChange(e.target.value); }}
+              onBlur={() => flushTypingFalse()}
+              onKeyDown={handleKeyDown}
+              placeholder="Type a message… @ to mention"
+              maxLength={MAX_MESSAGE_LENGTH + 10}
+              className="w-full px-3 py-2 border border-line bg-raised text-ink text-sm focus:outline-hidden focus:ring-2 focus:ring-live focus:border-transparent transition-shadow placeholder:text-ink-faint"
+              aria-label="Chat message"
+              aria-expanded={mentionSuggestions.length > 0}
+              aria-haspopup="listbox"
+            />
+          </div>
           <button
             type="submit"
             disabled={!newMessage.trim() || isOverLimit}

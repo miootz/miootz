@@ -158,6 +158,7 @@ export type NotificationCategory =
     | "meetup_invite"
     | "waitlist"
     | "chat"
+    | "mentions"
     | "meetup_cancelled"
     | "kickoff_reminder"
     | "rating_reminder";
