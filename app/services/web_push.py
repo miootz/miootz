@@ -310,7 +310,7 @@ async def notify_meetup_chat_recipients(
     if mentioned:
         await _send_push_to_users(
             db, mentioned,
-            _payload("You were mentioned in Miootz chat", body, url,
+            _payload(message.message[:200], sender_name, url,
                      tag=f"meetup-chat-mention-{message.meetup_id}",
                      message_id=message.id),
             category="mentions",

@@ -62,7 +62,8 @@ async def test_mention_bypasses_chat_preference(monkeypatch):
         message = await db.scalar(select(ChatMessage).options(selectinload(ChatMessage.user)))
         await web_push.notify_meetup_chat_recipients(db, message)
     by_uid = {uid: p for uid, p in sent}
-    assert by_uid[2]["title"] == "You were mentioned in Miootz chat"
+    assert by_uid[2]["title"] == "@Alex @Sam ping"
+    assert by_uid[2]["body"] == "Admin"
     assert by_uid[2]["tag"] == "meetup-chat-mention-1"
     assert 4 not in by_uid  # mentions opted out
     assert 3 not in by_uid  # chat opted out, not mentioned
