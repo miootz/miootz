@@ -39,7 +39,7 @@ def test_mention_matching_is_case_insensitive_and_boundary_aware():
     assert mentioned_user_ids("@alex hi", members) == {2}
     assert mentioned_user_ids("@AL!", members) == {3}
     assert mentioned_user_ids("@Sam and @alex", members) == {2, 4}
-    assert mentioned_user_ids("email@alex.com", members) == {2}  # boundary is after name only
+    assert mentioned_user_ids("email@alex.com", members) == set()  # emails must not mention
     assert mentioned_user_ids("no mention", members) == set()
 
 

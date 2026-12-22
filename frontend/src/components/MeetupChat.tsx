@@ -357,8 +357,10 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
   const pickMention = (name: string) => {
     const caret = inputRef.current?.selectionStart ?? newMessage.length;
     const token = mentionToken(newMessage, caret) ?? { start: caret, query: "" };
-    const next = `${newMessage.slice(0, token.start)}@${name} ${newMessage.slice(caret)}`;
-    setNewMessage(next.slice(0, MAX_MESSAGE_LENGTH));
+    const insertion = `@${name} `;
+    const budget = MAX_MESSAGE_LENGTH - (newMessage.length - (caret - token.start));
+    const next = `${newMessage.slice(0, token.start)}${insertion.slice(0, Math.max(0, budget))}${newMessage.slice(caret)}`;
+    setNewMessage(next);
     setMentionActive(-1);
     requestAnimationFrame(() => inputRef.current?.focus());
   };

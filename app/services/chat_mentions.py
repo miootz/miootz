@@ -25,6 +25,7 @@ async def meetup_members(db: AsyncSession, meetup_id: int) -> list[tuple[int, st
 def mentioned_user_ids(message: str, members: list[tuple[int, str]]) -> set[int]:
     ids: set[int] = set()
     for uid, name in sorted(members, key=lambda m: -len(m[1])):
-        if re.search(rf"@{re.escape(name)}(?![\w])", message, re.IGNORECASE):
+        # `(?![\w.])` keeps emails like bob@example.com from mentioning bob.
+        if re.search(rf"@{re.escape(name)}(?![\w.])", message, re.IGNORECASE):
             ids.add(uid)
     return ids
