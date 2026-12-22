@@ -310,7 +310,7 @@ async def notify_meetup_chat_recipients(
     if mentioned:
         await _send_push_to_users(
             db, mentioned,
-            _payload(message.message[:200], sender_name, url,
+            _payload(sender_name, message.message[:200], url,
                      tag=f"meetup-chat-mention-{message.meetup_id}",
                      message_id=message.id),
             category="mentions",
