@@ -2335,6 +2335,27 @@ async def end_match(
                 next_team = team
                 next_team_idx = idx
                 break
+        # Fallback after a manual deletion: when every team is already marked
+        # used by the surviving matches, keep the tournament flowing anyway —
+        # the winner faces any team it has not met yet in this round.
+        if next_team is None:
+            met_users = set(winner_users)
+            for m in played_matches:
+                try:
+                    side_a = set(_loads_int_list(m.team_a_users))
+                    side_b = set(_loads_int_list(m.team_b_users))
+                except (TypeError, ValueError):
+                    continue
+                if side_a & met_users:
+                    met_users |= side_b
+                elif side_b & met_users:
+                    met_users |= side_a
+            for idx, team in enumerate(teams):
+                if (idx != _bench_idx and team
+                        and not set(p["user_id"] for p in team).intersection(met_users)):
+                    next_team = team
+                    next_team_idx = idx
+                    break
 
         if winner_users and next_team is not None and next_team_idx is not None:
             used_team_indices.add(next_team_idx)
@@ -2343,9 +2364,12 @@ async def end_match(
                 if team_names and next_team_idx < len(team_names)
                 else _team_name(next_team_idx + 1)
             )
+            # Avoid a match_number collision left behind by a deletion: the
+            # next number follows the highest existing one, not the ended one.
+            _max_number = max((m.match_number for m in played_matches), default=0)
             next_match = MeetupMatch(
                 meetup_id=meetup_id,
-                match_number=match.match_number + 1,
+                match_number=_max_number + 1,
                 auto_queued=True,
                 team_a_users=json.dumps(winner_users),
                 team_b_users=json.dumps([p["user_id"] for p in next_team]),

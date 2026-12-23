@@ -191,3 +191,100 @@ async def test_end_match_without_skip_still_queues_the_next_match():
         assert r.status_code == 200, r.text
         body = r.json()
         assert body.get("next_match") is not None
+
+
+@pytest.mark.asyncio
+async def test_auto_matchup_continues_after_a_manual_match_deletion():
+    """Deleting a match must not disable auto-matchup: when every team is
+    already marked used by the surviving matches, the winner still faces a
+    team it has not met (fallback rotation)."""
+    import json as _json
+
+    async with await client() as ac:
+        # Meetup with four single-player teams.
+        start = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1)
+        r = await ac.post(
+            "/meetups/",
+            json={
+                "start_time": start.isoformat(),
+                "location": "Pitch",
+                "min_players": 1,
+                "max_players": 4,
+                "max_teams": 4,
+                "send_push_notifications": False,
+            },
+            headers=hdr("admin"),
+        )
+        assert r.status_code == 201, r.text
+        sid = r.json()["id"]
+
+        for token in ("p1", "p2", "p3", "p4"):
+            rj = await ac.post(f"/meetups/{sid}/join", headers=hdr(token))
+            assert rj.status_code == 200, rj.text
+
+        async with AsyncSession(engine) as db:
+            ids = {
+                token: (
+                    await db.execute(
+                        select(User).where(User.pocket_id_sub == f"{token}-uuid")
+                    )
+                ).scalar_one().id
+                for token in ("p1", "p2", "p3", "p4")
+            }
+            await db.execute(
+                update(Meetup)
+                .where(Meetup.id == sid)
+                .values(start_time=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=15))
+            )
+            await db.commit()
+
+        # Four matches whose surviving rosters cover every team:
+        # 1: A vs B, 2: C vs D, 3: A vs C (to be deleted), 4: B vs D (pending).
+        rosters = [
+            (1, ["p1"], ["p2"], 2, 0),
+            (2, ["p3"], ["p4"], 1, 0),
+            (3, ["p1"], ["p3"], 1, 0),
+            (4, ["p2"], ["p4"], 0, 0),
+        ]
+        match_ids: dict[int, int] = {}
+        async with AsyncSession(engine) as db:
+            for number, a, b, sa, sb in rosters:
+                m = MeetupMatch(
+                    meetup_id=sid,
+                    match_number=number,
+                    team_a_users=_json.dumps([ids[t] for t in a]),
+                    team_b_users=_json.dumps([ids[t] for t in b]),
+                    team_a_name=f"Team {a[0].upper()}",
+                    team_b_name=f"Team {b[0].upper()}",
+                    score_a=sa,
+                    score_b=sb,
+                    status="completed" if number != 4 else "pending",
+                    timer_total_seconds=600,
+                )
+                db.add(m)
+                await db.flush()
+                match_ids[number] = m.id
+            await db.commit()
+
+        # Delete match 3 — the surviving matches (1, 2, 4) now mark every
+        # team as used, so the normal rotation finds no opponent.
+        dr = await ac.delete(
+            f"/meetups/{sid}/matches/{match_ids[3]}", headers=hdr("admin")
+        )
+        assert dr.status_code == 204, dr.text
+
+        # End match 4 (team B wins). Auto-matchup must still queue a next
+        # match: B faces a team it has not met (A or C).
+        er = await ac.post(
+            f"/meetups/{sid}/matches/{match_ids[4]}/end",
+            json={},
+            headers=hdr("admin"),
+        )
+        assert er.status_code == 200, er.text
+        body = er.json()
+        nxt = body.get("next_match")
+        assert nxt is not None, "auto-matchup should continue after a deletion"
+        # The winner of match 4 (p4, team B) is home in the new match.
+        assert {u["id"] for u in nxt["team_a"]["users"]} == {ids["p4"]}
+        # And it faces a team it has not met: not p2 (already played in #4).
+        assert {u["id"] for u in nxt["team_b"]["users"]} != {ids["p2"]}
