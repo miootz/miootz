@@ -863,9 +863,9 @@ async def delete_match(
     match_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _user: User = Depends(require_admin),
+    _user: User = Depends(require_admin_or_present_member),
 ):
-    """Delete a match (admin only)."""
+    """Delete a match (admin or any present member)."""
     match = await db.get(MeetupMatch, match_id)
     if not match or match.meetup_id != meetup_id:
         raise HTTPException(status_code=404, detail="Match not found")
@@ -1193,7 +1193,7 @@ async def record_historical_substitution(
     body: HistoricalLineupChange,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
     """Correct a kickoff lineup or insert a timed substitution in one completed match."""
     await db.execute(text("BEGIN IMMEDIATE"))
@@ -2030,9 +2030,9 @@ async def reset_timer(
     match_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
-    """Reset timer and scores for a match (admin only, idempotent)."""
+    """Reset timer and scores for a match (admin or any present member, idempotent)."""
     match = await db.get(MeetupMatch, match_id)
     if not match or match.meetup_id != meetup_id:
         raise HTTPException(status_code=404, detail="Match not found")
@@ -3153,7 +3153,7 @@ async def save_historical_goal(
     body: HistoricalGoalAttribution,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
     """Attribute an existing goal or add a missed goal to a completed match."""
     await db.execute(text("BEGIN IMMEDIATE"))

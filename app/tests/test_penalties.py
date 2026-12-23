@@ -381,15 +381,14 @@ async def test_finish_preserves_manually_queued_pair():
 
 
 @pytest.mark.asyncio
-async def test_only_admin_can_reset_or_delete_match():
+async def test_present_member_can_reset_or_delete_match():
     async with await client() as ac:
         sid, mid, _ = await make_tied_first_match(ac)
         reset = f"/meetups/{sid}/matches/{mid}/timer/reset"
         match = f"/meetups/{sid}/matches/{mid}"
-        assert (await ac.post(reset, headers=hdr("p1"))).status_code == 403
-        assert (await ac.delete(match, headers=hdr("p1"))).status_code == 403
-        assert (await ac.post(reset, headers=hdr("admin"))).status_code == 200
-        assert (await ac.delete(match, headers=hdr("admin"))).status_code == 204
+        # p1 is a confirmed attendee inside the presence window — full control.
+        assert (await ac.post(reset, headers=hdr("p1"))).status_code == 200
+        assert (await ac.delete(match, headers=hdr("p1"))).status_code == 204
 
 
 @pytest.mark.asyncio

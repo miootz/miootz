@@ -1296,7 +1296,7 @@ export function RefereePage() {
               setEditingMatch(null);
             }}
             onDelete={
-              isAdmin && editingMatch
+              editingMatch
                 ? () =>
                     setConfirmAction({
                       kind: "delete",
@@ -1581,11 +1581,10 @@ export function RefereePage() {
               </section>
             )}
 
-            {/* Substitutions — admin only: pre-start, or mid-match while the
+            {/* Substitutions — any present member: pre-start, or mid-match while the
                 timer is paused. Opens the fullscreen sheet. */}
             {(currentMatch.status === "pending" ||
-              (currentMatch.status === "active" && isPaused)) &&
-            isAdmin && (
+              (currentMatch.status === "active" && isPaused)) && (
               <button
                 type="button"
                 onClick={() => setShowSubstitutions(true)}
