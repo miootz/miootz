@@ -17,6 +17,7 @@ import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin
+from app.api.display_names import ensure_unique_display_name
 from app.api.matches import _compute_timer_remaining, _is_currently_paused
 
 # slowapi limiter instance shared with main.py (bucket key: user id or client IP)
@@ -2399,9 +2400,12 @@ async def add_plus_one(
     if not first_name or not last_name:
         raise HTTPException(status_code=400, detail="Names are required")
 
+    guest_name = f"{first_name} {last_name}"
+    await ensure_unique_display_name(db, guest_name)
+
     guest_user = User(
         is_guest=True,
-        name=f"{first_name} {last_name}",
+        name=guest_name,
         seed_skill=float(body.skill),
         calculated_skill=float(body.skill),
     )

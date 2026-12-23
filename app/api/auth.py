@@ -25,6 +25,7 @@ from webauthn.helpers.structs import (
 )
 
 from app.api.rate_limit import LIMIT_MUTATION, limiter
+from app.api.display_names import ensure_unique_display_name
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.timeutil import utcnow
@@ -368,7 +369,10 @@ async def registration_verify(
 
     user.webauthn_user_handle = b64value(challenge["user_handle"])
     if body.display_name and link and link.purpose == "invite":
-        user.name = body.display_name.strip() or user.name
+        new_name = body.display_name.strip()
+        if new_name and new_name != user.name:
+            await ensure_unique_display_name(db, new_name, exclude_id=user.id)
+            user.name = new_name
     transports = body.credential.get("response", {}).get("transports")
     if not isinstance(transports, list):
         transports = []

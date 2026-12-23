@@ -44,12 +44,12 @@ def client(token):
 async def test_admin_creates_player_and_validates_rating(accounts):
     _, admin_token, _ = accounts
     async with client(admin_token) as ac:
-        for skill in (None, 0.5, 3.5):
+        for index, skill in enumerate((None, 0.5, 3.5)):
             result = await ac.post(
-                "/users", json={"first_name": "New", "last_name": "Player", "calculated_skill": skill}
+                "/users", json={"first_name": "New", "last_name": f"Player {index}", "calculated_skill": skill}
             )
             assert result.status_code == 200, result.text
-            assert result.json()["display_name"] == "New Player"
+            assert result.json()["display_name"] == f"New Player {index}"
             assert result.json()["is_guest"] is False
             assert result.json()["has_passkey"] is False
             assert result.json()["seed_skill"] == skill

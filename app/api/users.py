@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_admin
 from app.api.rate_limit import limiter
+from app.api.display_names import ensure_unique_display_name
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.game_template import GameTemplate
@@ -73,8 +74,10 @@ async def admin_create_user(
             status_code=400, detail="A display name is required"
         )
 
+    display_name = f"{first_name} {last_name}".strip()
+    await ensure_unique_display_name(db, display_name)
     user = User(
-        name=f"{first_name} {last_name}".strip(),
+        name=display_name,
         seed_skill=body.calculated_skill,
         calculated_skill=body.calculated_skill,
     )
@@ -262,6 +265,7 @@ async def update_profile(
         name = (dumped.pop("display_name") or "").strip()
         if not name:
             raise HTTPException(422, "A display name is required.")
+        await ensure_unique_display_name(db, name, exclude_id=user.id)
         user.name = name
 
     for key, value in dumped.items():
@@ -875,8 +879,9 @@ async def admin_update_user(
             dumped[key] = None
 
     if "display_name" in dumped:
-        val = dumped.pop("display_name")
-        user.name = val if val else None
+        val = (dumped.pop("display_name") or "").strip()
+        user.name = val or None
+        await ensure_unique_display_name(db, user.display_name, exclude_id=user.id)
 
     if "calculated_skill" in dumped:
         dumped.setdefault("seed_skill", dumped.pop("calculated_skill"))
