@@ -936,6 +936,11 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("ALTER TABLE weather_hero_awards ADD COLUMN import_source VARCHAR")
         )
 
+    if not await has_column("weather_hero_awards", "admin_removed_at"):
+        await conn.execute(
+            text("ALTER TABLE weather_hero_awards ADD COLUMN admin_removed_at DATETIME")
+        )
+
     if not await has_column("meetups", "skipped"):
         await conn.execute(
             text("ALTER TABLE meetups ADD COLUMN skipped BOOLEAN DEFAULT 0")

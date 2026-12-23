@@ -9,6 +9,7 @@ import {
 	Mail,
 	Share,
 	Trash2,
+	Trophy,
 	XCircle,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -18,6 +19,8 @@ import {
 	adminGenerateInvite,
 	adminGetPlayerHistory,
 	adminGetRatingBreakdown,
+	adminGrantWeatherHero,
+	adminRemoveWeatherHero,
 	adminUpdateUser,
 	type AdminUserUpdate,
 	type PlayerHistory,
@@ -129,6 +132,33 @@ export function AdminPlayerDetailPage() {
 		invite_link: string;
 		expires_at: string;
 	} | null>(null);
+
+	// Weather Hero per-meetup management
+	const [awardBusy, setAwardBusy] = useState<number | null>(null);
+
+	async function toggleWeatherHero(row: PlayerHistoryRow) {
+		if (awardBusy != null) return;
+		const wh = row.weather_hero ?? { granted: false, used: false, tombstoned: false };
+		setAwardBusy(row.meetup_id);
+		try {
+			if (authMode !== "demo") await signInWithPasskey();
+			if (wh.granted && !wh.used && !wh.tombstoned) {
+				await adminRemoveWeatherHero(row.meetup_id, id);
+				showToast("Weather Hero award removed.", "success");
+			} else if (!wh.granted || wh.tombstoned) {
+				await adminGrantWeatherHero(row.meetup_id, id);
+				showToast("Weather Hero award granted.", "success");
+			} else {
+				showToast("This award was already redeemed.", "error");
+				return;
+			}
+			await load(historyPage);
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Award update failed", "error");
+		} finally {
+			setAwardBusy(null);
+		}
+	}
 
 	const welcomeLink = inviteResult?.invite_link ?? "";
 
@@ -676,12 +706,14 @@ export function AdminPlayerDetailPage() {
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Meetup</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Status</th>
 										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Perf</th>
-										<th className="pb-2 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Rating</th>
+										<th className="pb-2 pr-4 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Rating</th>
+										<th className="pb-2 text-2xs font-bold uppercase tracking-[0.14em] text-ink-faint">Weather Hero</th>
 									</tr>
 								</thead>
 								<tbody className="divide-y divide-line">
 									{historyItems.map((row) => {
 										const meta = STATUS_META[row.status];
+										const wh = row.weather_hero ?? { granted: false, used: false, tombstoned: false };
 										return (
 											<tr
 												key={row.meetup_id}
@@ -736,6 +768,31 @@ export function AdminPlayerDetailPage() {
 														</span>
 													)}
 												</td>
+												<td className="py-2.5">
+													{wh.used ? (
+														<span className="text-xs text-ink-faint">Redeemed</span>
+													) : wh.tombstoned ? (
+														<span className="text-xs text-ink-faint">Removed</span>
+													) : wh.granted ? (
+														<button
+															type="button"
+															disabled={awardBusy === row.meetup_id}
+															onClick={() => void toggleWeatherHero(row)}
+															className="inline-flex items-center gap-1 border border-line px-2 py-1 text-xs text-ink hover:bg-raised disabled:opacity-50"
+														>
+															<Trophy className="h-3 w-3" aria-hidden /> Remove
+														</button>
+													) : (
+														<button
+															type="button"
+															disabled={awardBusy === row.meetup_id}
+															onClick={() => void toggleWeatherHero(row)}
+															className="inline-flex items-center gap-1 border border-live/40 px-2 py-1 text-xs text-live hover:bg-live/10 disabled:opacity-50"
+														>
+															<Trophy className="h-3 w-3" aria-hidden /> Grant
+														</button>
+													)}
+												</td>
 											</tr>
 										);
 									})}
@@ -747,6 +804,7 @@ export function AdminPlayerDetailPage() {
 						<div className="sm:hidden divide-y divide-line">
 							{historyItems.map((row) => {
 								const meta = STATUS_META[row.status];
+								const wh = row.weather_hero ?? { granted: false, used: false, tombstoned: false };
 								return (
 									<div key={row.meetup_id} className="py-3">
 										<div className="flex items-baseline justify-between gap-3">
@@ -794,6 +852,31 @@ export function AdminPlayerDetailPage() {
 													</span>
 												)}
 											</span>
+										</div>
+										<div className="mt-2">
+											{wh.used ? (
+												<span className="text-xs text-ink-faint">Weather Hero: redeemed</span>
+											) : wh.tombstoned ? (
+												<span className="text-xs text-ink-faint">Weather Hero: removed</span>
+											) : wh.granted ? (
+												<button
+													type="button"
+													disabled={awardBusy === row.meetup_id}
+													onClick={() => void toggleWeatherHero(row)}
+													className="inline-flex items-center gap-1 border border-line px-2 py-1 text-xs text-ink hover:bg-raised disabled:opacity-50"
+												>
+													<Trophy className="h-3 w-3" aria-hidden /> Remove Weather Hero
+												</button>
+											) : (
+												<button
+													type="button"
+													disabled={awardBusy === row.meetup_id}
+													onClick={() => void toggleWeatherHero(row)}
+													className="inline-flex items-center gap-1 border border-live/40 px-2 py-1 text-xs text-live hover:bg-live/10 disabled:opacity-50"
+												>
+													<Trophy className="h-3 w-3" aria-hidden /> Grant Weather Hero
+												</button>
+											)}
 										</div>
 									</div>
 								);

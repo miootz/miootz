@@ -31,6 +31,7 @@ from app.services.native_auth import issue_link, require_recent_auth, relying_pa
 from app.models.match import MatchSubstitution, MeetupMatch
 from app.models.match_goal import MatchGoal
 from app.models.meetup import Attendance, MatchScore, Meetup
+from app.models.award import WeatherHeroAward
 from app.models.rating import Rating
 from app.services import player_attributes as player_attributes_service
 from app.services import rankings_service
@@ -692,6 +693,27 @@ async def admin_get_player_history(
             mid: round(float(avg), 2) for mid, avg in ratings.all() if avg is not None
         }
 
+    # Weather Hero state per meetup on this page, so admins can grant or
+    # remove the award without leaving the player detail view.
+    award_map: dict[int, dict] = {}
+    if meetup_ids:
+        awards = await db.execute(
+            select(WeatherHeroAward).where(
+                WeatherHeroAward.user_id == user_id,
+                WeatherHeroAward.granted_meetup_id.in_(meetup_ids),
+            )
+        )
+        for award in awards.scalars().all():
+            entry = award_map.setdefault(
+                award.granted_meetup_id,
+                {"granted": False, "used": False, "tombstoned": False},
+            )
+            entry["granted"] = True
+            if award.used_at is not None:
+                entry["used"] = True
+            if award.admin_removed_at is not None:
+                entry["tombstoned"] = True
+
     items = []
     metrics_map = await rankings_service.get_user_meetup_metrics(
         db, user_id, meetup_ids
@@ -709,6 +731,7 @@ async def admin_get_player_history(
                 "score_team": score_map.get((m.id, "team")),
                 "score_individual": score_map.get((m.id, "individual")),
                 "rating_avg": rating_map.get(m.id),
+                "weather_hero": award_map.get(m.id, {"granted": False, "used": False, "tombstoned": False}),
                 "metrics": {
                     **pm,
                     "win_rate": round(pm["wins"] / pm["matches"], 3)
