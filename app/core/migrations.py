@@ -897,6 +897,12 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("ALTER TABLE match_substitutions ADD COLUMN clock_secs INTEGER")
         )
 
+    # ── Penalty shootout: referee-chosen first kicking team ──
+    if not await has_column("meetup_matches", "penalty_first_team"):
+        await conn.execute(
+            text("ALTER TABLE meetup_matches ADD COLUMN penalty_first_team VARCHAR")
+        )
+
     if not await has_column("match_substitutions", "is_sideline_addition"):
         await conn.execute(text(
             "ALTER TABLE match_substitutions ADD COLUMN is_sideline_addition BOOLEAN NOT NULL DEFAULT 0"

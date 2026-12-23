@@ -293,6 +293,10 @@ export interface PenaltyShot {
 export interface PenaltyState {
   available: boolean;
   winner: "a" | "b" | null;
+  /** Which team kicks first (null until the referee picks). */
+  first_team?: "a" | "b" | null;
+  /** The team due to shoot next (derived from first_team + shot count). */
+  next_team?: "a" | "b";
   shots: PenaltyShot[];
   counts: { a: number; b: number };
   /** A side has an uncatchable lead — finish is allowed. */
@@ -348,12 +352,21 @@ export function undoPenaltyShot(
 export function finishPenaltyShootout(
   meetupId: number,
   matchId: number,
+  early = false,
 ): Promise<{
   winner: "a" | "b";
   match: MatchSummary;
   next_match?: MatchSummary;
 }> {
-  return penaltyFetch(meetupId, matchId, "/finish", "POST");
+  return penaltyFetch(meetupId, matchId, "/finish", "POST", early ? { early: true } : undefined);
+}
+
+export function setPenaltyFirstTeam(
+  meetupId: number,
+  matchId: number,
+  team: "a" | "b",
+): Promise<PenaltyState> {
+  return penaltyFetch(meetupId, matchId, "/first-team", "POST", { team });
 }
 
 export function skipPenaltyShootout(meetupId: number, matchId: number): Promise<PenaltyState> {
