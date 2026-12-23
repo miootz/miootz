@@ -59,7 +59,16 @@ export function unlockWhistles(): void {
   if (typeof AudioContext === "undefined") return;
   try {
     audio ??= new AudioContext();
+    // iOS Safari only honours resume() when it runs synchronously inside the
+    // gesture, and a silent buffer played right away fully unlocks Web Audio.
     if (audio.state !== "running") void audio.resume().catch(() => {});
+    try {
+      const silence = audio.createBuffer(1, 1, audio.sampleRate);
+      const source = audio.createBufferSource();
+      source.buffer = silence;
+      source.connect(audio.destination);
+      source.start(0);
+    } catch { /* Unlock is best-effort. */ }
     void loadWhistle(audio, WHISTLE_SHORT);
     void loadWhistle(audio, WHISTLE_LONG);
   } catch {
@@ -93,10 +102,14 @@ function playMedia(url: string, offsets: number[]): void {
 
 function playWhistle(url: string, offsets: number[]): void {
   const context = audio;
-  if (!context || context.state !== "running") {
+  if (!context) {
     playMedia(url, offsets);
     return;
   }
+  // iOS suspends the context when the tab is backgrounded; a synchronous
+  // resume inside the whistle trigger gives Web Audio another chance before
+  // falling back to the primed media elements.
+  if (context.state !== "running") void context.resume().catch(() => {});
   void loadWhistle(context, url).then((buffer) => {
     if (!buffer || context.state !== "running") {
       playMedia(url, offsets);
