@@ -21,7 +21,7 @@ services:
       - "--entrypoints.websecure.address=:8443"
     ports:
       # Bind to loopback for local testing.
-      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8444:8443"
       - "127.0.0.1:8081:8080"
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
@@ -37,7 +37,7 @@ services:
     environment:
       DEMO_BIND_HOST: "0.0.0.0"
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
-      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8443/squad"
+      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8444/squad"
     command:
       - "uv"
       - "run"
@@ -59,7 +59,7 @@ services:
     environment:
       DEMO_BIND_HOST: "0.0.0.0"
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
-      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8443/matchday"
+      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8444/matchday"
     command:
       - "uv"
       - "run"
