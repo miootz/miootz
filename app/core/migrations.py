@@ -750,6 +750,36 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
         if not await has_column("users", column):
             await conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {kind}"))
 
+    # ── Chat @-mentions: widen the notification-category check ──
+    if await has_table("user_notification_preferences"):
+        row = await conn.execute(text(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='user_notification_preferences'"
+        ))
+        sql = row.scalar_one_or_none() or ""
+        if "'mentions'" not in sql:
+            await conn.exec_driver_sql("ALTER TABLE user_notification_preferences RENAME TO user_notification_preferences_old")
+            await conn.exec_driver_sql("""
+                CREATE TABLE user_notification_preferences (
+                    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+                    category VARCHAR NOT NULL,
+                    enabled BOOLEAN NOT NULL DEFAULT 1,
+                    CONSTRAINT chk_notification_category CHECK (category IN (
+                        'meetup_invite', 'waitlist', 'chat', 'mentions',
+                        'meetup_cancelled', 'kickoff_reminder', 'rating_reminder'))
+                )
+            """)
+            await conn.exec_driver_sql(
+                "INSERT INTO user_notification_preferences (id, user_id, category, enabled) "
+                "SELECT id, user_id, category, enabled FROM user_notification_preferences_old"
+            )
+            await conn.exec_driver_sql("DROP TABLE user_notification_preferences_old")
+            await conn.exec_driver_sql(
+                "CREATE INDEX ix_user_notification_preferences_user_id "
+                "ON user_notification_preferences (user_id)"
+            )
+
 
 def _parse_sqlite_version(version: str) -> tuple[int, ...]:
     """Parse '3.35.1' -> (3, 35, 1)."""

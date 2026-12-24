@@ -296,17 +296,34 @@ async def notify_meetup_chat_recipients(
     if not user_ids:
         return
 
-    title = "Miootz chat"
     sender_name = message.user.display_name if message.user else "Unknown"
     body = f"{sender_name}: {message.message[:200]}"
-    data = _payload(
-        title,
-        body,
-        f"/meetups/{message.meetup_id}/chat",
-        tag=f"meetup-chat-{message.meetup_id}",
-        message_id=message.id,
-    )
-    await _send_push_to_users(db, user_ids, data, category="chat")
+    url = f"/meetups/{message.meetup_id}/chat"
+
+    # @-mentions bypass the "chat" preference; only "mentions" gates them.
+    from app.services.chat_mentions import meetup_members, mentioned_user_ids
+
+    mentioned = mentioned_user_ids(
+        message.message,
+        await meetup_members(db, message.meetup_id),
+    ) & user_ids
+    if mentioned:
+        await _send_push_to_users(
+            db, mentioned,
+            _payload(sender_name, message.message[:200], url,
+                     tag=f"meetup-chat-mention-{message.meetup_id}",
+                     message_id=message.id),
+            category="mentions",
+        )
+        user_ids -= mentioned
+    if user_ids:
+        await _send_push_to_users(
+            db, user_ids,
+            _payload("Miootz chat", body, url,
+                     tag=f"meetup-chat-{message.meetup_id}",
+                     message_id=message.id),
+            category="chat",
+        )
 
 
 async def send_queued_chat_notification(message_id: int) -> None:

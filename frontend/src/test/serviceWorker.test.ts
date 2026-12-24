@@ -112,3 +112,25 @@ it('groups meetup chat pushes and opens the exact chat from the alert', async ()
   await waitUntil.mock.calls[1][0];
   expect(openWindow).toHaveBeenCalledWith('/meetups/42/chat');
 });
+
+it('opens a fresh full-screen window for chat even when a window is open', async () => {
+  const listeners: Record<string, (event: unknown) => void> = {};
+  const openWindow = vi.fn();
+  const navigate = vi.fn();
+  runInNewContext(readFileSync('public/sw.js', 'utf8'), {
+    URL,
+    self: {
+      location: { origin: 'https://miootz.test' },
+      clients: {
+        matchAll: async () => [{ url: 'https://miootz.test/', navigate, focus: vi.fn() }],
+        openWindow,
+      },
+      addEventListener: (name: string, listener: (event: unknown) => void) => { listeners[name] = listener; },
+    },
+  });
+  const waitUntil = vi.fn();
+  listeners.notificationclick({ waitUntil, notification: { close: vi.fn(), data: { url: '/meetups/42/chat' } } });
+  await waitUntil.mock.calls[0][0];
+  expect(openWindow).toHaveBeenCalledWith('/meetups/42/chat');
+  expect(navigate).not.toHaveBeenCalled();
+});

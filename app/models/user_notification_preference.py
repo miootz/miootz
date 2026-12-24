@@ -16,6 +16,7 @@ NOTIFICATION_CATEGORIES = (
     "meetup_invite",      # New meetup announcements
     "waitlist",            # Waitlist alerts
     "chat",                # Chat messages
+    "mentions",            # @-mentions in chat (bypasses "chat")
     "meetup_cancelled",   # Meetup cancelled
     "kickoff_reminder",    # Kickoff 1h reminder
     "rating_reminder",     # Post-meetup rating reminder
@@ -26,7 +27,7 @@ class UserNotificationPreference(Base):
     __tablename__ = "user_notification_preferences"
     __table_args__ = (
         CheckConstraint(
-            "category IN ('meetup_invite', 'waitlist', 'chat', 'meetup_cancelled', 'kickoff_reminder', 'rating_reminder')",
+            "category IN ('meetup_invite', 'waitlist', 'chat', 'mentions', 'meetup_cancelled', 'kickoff_reminder', 'rating_reminder')",
             name="chk_notification_category",
         ),
     )

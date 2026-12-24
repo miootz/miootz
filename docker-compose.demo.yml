@@ -5,39 +5,38 @@
 #
 #   docker compose --env-file .env.dev -f docker-compose.demo.yml up -d --build
 #
-# App:  https://app.miootz.local:8443   (room picker: /api/demo)
-# Mutually exclusive with the dev stack: both own :8443 and the traefik name.
+# App: https://app.miootz.local:8444 (room picker: /api/demo)
+# A distinct project and loopback ports let this run alongside dev.
+
+name: miootz-demo
 
 services:
   traefik:
-    # v3: v2.10's docker client predates this engine's minimum API version.
     image: traefik:v3
-    container_name: traefik
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:?Set APP_DOMAIN}"
     command:
       - "--api.insecure=true"
-      - "--providers.docker=true"
-      - "--providers.docker.exposedbydefault=false"
-      - "--providers.file.filename=/etc/traefik/tls.yml"
+      - "--providers.file.directory=/etc/traefik/dynamic"
       - "--entrypoints.websecure.address=:8443"
     ports:
       # Bind to loopback for local testing.
-      - "127.0.0.1:8443:8443"
-      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:${DEMO_HTTPS_PORT:-8444}:8443"
+      - "127.0.0.1:${DEMO_DASHBOARD_PORT:-8082}:8080"
     volumes:
-      - "/var/run/docker.sock:/var/run/docker.sock:ro"
       - "./docker/traefik/certs:/certs:ro"
-      - "./docker/traefik/tls.yml:/etc/traefik/tls.yml:ro"
+      - "./docker/traefik/tls.yml:/etc/traefik/dynamic/tls.yml:ro"
+      - "./docker/traefik/demo.yml:/etc/traefik/dynamic/demo.yml:ro"
     networks:
       - web
 
   api-squad:
     build: .
-    container_name: miootz-demo-api-squad
     restart: unless-stopped
     environment:
       DEMO_BIND_HOST: "0.0.0.0"
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
-      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8443/squad"
+      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:${DEMO_HTTPS_PORT:-8444}/squad"
     command:
       - "uv"
       - "run"
@@ -54,12 +53,11 @@ services:
 
   api-matchday:
     build: .
-    container_name: miootz-demo-api-matchday
     restart: unless-stopped
     environment:
       DEMO_BIND_HOST: "0.0.0.0"
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
-      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:8443/matchday"
+      DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:${DEMO_HTTPS_PORT:-8444}/matchday"
     command:
       - "uv"
       - "run"
@@ -81,19 +79,12 @@ services:
         VITE_DEMO: "1"
         VITE_DEMO_ROOMS: "1"
         NGINX_CONF: nginx.demo.conf
-    container_name: miootz_demo
     restart: unless-stopped
     depends_on:
       - api-squad
       - api-matchday
     networks:
       - web
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.demo.rule=Host(`${APP_DOMAIN}`)"
-      - "traefik.http.routers.demo.entrypoints=websecure"
-      - "traefik.http.routers.demo.tls=true"
-      - "traefik.http.services.demo.loadbalancer.server.port=80"
 
 networks:
   web:
