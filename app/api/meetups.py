@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin
+from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin, require_admin_or_present_member
 from app.api.display_names import ensure_unique_display_name
 from app.api.matches import _compute_timer_remaining, _is_currently_paused
 
@@ -833,7 +833,7 @@ async def reshuffle_meetup_teams(
     request: Request,
     body: TeamsReshuffleBody | None = None,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Reshuffle teams.
 
@@ -941,7 +941,7 @@ async def adjust_meetup_teams(
     body: TeamsAdjustBody,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Expand or contract teams, auto-promoting/returning waitlisted players.
 
@@ -991,7 +991,7 @@ async def reshape_meetup_teams(
     body: TeamsReshapeBody,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Set signup capacity and reshape teams while preserving match history."""
     await db.execute(text("BEGIN IMMEDIATE"))

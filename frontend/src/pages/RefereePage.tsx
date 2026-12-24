@@ -1145,7 +1145,7 @@ export function RefereePage() {
                 <span className="hidden tablet:inline">Test whistle</span>
               </button>
             )}
-            {isAdmin && (
+            {canControl && (
               <button
                 type="button"
                 onClick={() => setShowReshape(true)}
@@ -1838,8 +1838,8 @@ export function RefereePage() {
         </MobileSheet>
       )}
 
-      {/* Mid-meetup team reshape — admin only, from the header gear */}
-      {isAdmin && showReshape && meetupDetail && teamsData && (
+      {/* Mid-meetup team reshape — any present member with match control, from the header gear */}
+      {canControl && showReshape && meetupDetail && teamsData && (
         <TeamReshapeSheet
           key={sid}
           meetupId={sid}
