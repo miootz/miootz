@@ -1,5 +1,6 @@
 """Integration checks with a software WebAuthn authenticator."""
 
+import argparse
 import hashlib
 import json
 import struct
@@ -19,6 +20,7 @@ from app.core.config import settings
 from app.core.database import Base, async_session, engine
 from app.core.timeutil import utcnow
 from app.models.auth import AuthLink, AuthPasskey, AuthSession
+from app.models.passkey_import import AuthPasskeyImport
 from app.models.user import User
 from app.models.web_push_subscription import WebPushSubscription
 from app.services.native_auth import issue_link, token_hash
@@ -129,7 +131,7 @@ class Authenticator:
 
 async def player_and_link(name="Player", purpose="invite"):
     async with async_session() as db:
-        user = User(sso_display_name=name)
+        user = User(name=name)
         db.add(user)
         await db.flush()
         user_id = user.id
@@ -246,6 +248,15 @@ async def test_recovery_revokes_other_credentials_sessions_and_links():
         old_cookie = client.cookies["miootz_session"]
         async with async_session() as db:
             db.add(
+                AuthPasskeyImport(
+                    credential_id=old.credential_id,
+                    source_user_id="prior-account",
+                    user_id=user_id,
+                    public_key_sha256="0" * 64,
+                    source_rp_id="app.test",
+                )
+            )
+            db.add(
                 WebPushSubscription(
                     user_id=user_id,
                     endpoint="https://push.example/device",
@@ -265,6 +276,7 @@ async def test_recovery_revokes_other_credentials_sessions_and_links():
             )
             assert len(credentials) == 1
             assert credentials[0].credential_id == replacement.credential_id
+            assert await db.get(AuthPasskeyImport, old.credential_id) is not None
             sessions = list(
                 await db.scalars(
                     select(AuthSession).where(AuthSession.user_id == user_id)
@@ -341,7 +353,7 @@ async def test_sensitive_actions_require_recent_passkey_and_admin_recovery_requi
                 select(AuthSession).where(AuthSession.user_id == user_id)
             )
             session.authenticated_at = utcnow() - timedelta(minutes=11)
-            admin = User(sso_display_name="Admin", is_admin=True)
+            admin = User(name="Admin", is_admin=True)
             db.add(admin)
             await db.flush()
             with pytest.raises(ValueError):
@@ -450,12 +462,11 @@ def test_mismatched_retained_origin_fails_closed(monkeypatch, target):
 
 @pytest.mark.asyncio
 async def test_imported_rp_cannot_silently_change_on_restart(monkeypatch):
-    from app.models.passkey_import import AuthPasskeyImport
     from app.services.native_auth import check_imported_rp
 
     async with async_session() as db:
         db.add(AuthPasskeyImport(
-            credential_id=b"credential", pocket_id_sub="subject", user_id=1,
+            credential_id=b"credential", source_user_id="subject", user_id=1,
             public_key_sha256="0" * 64, source_rp_id="auth.test",
         ))
         await db.flush()
@@ -464,6 +475,37 @@ async def test_imported_rp_cannot_silently_change_on_restart(monkeypatch):
         monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "auth.test")
         monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "https://auth.test")
         await check_imported_rp(db)
+
+
+async def test_cli_bootstrap_status_and_admin_recovery_exclude_guests(capsys):
+    from app.cli_auth import run
+
+    await run(argparse.Namespace(command="bootstrap", name="Admin", user_id=None))
+    bootstrap_output = capsys.readouterr().out
+    assert "/welcome#t=" in bootstrap_output
+    async with async_session() as db:
+        admin = await db.scalar(select(User).where(User.is_admin.is_(True)))
+        admin_id = admin.id
+        db.add_all([User(name="Pending"), User(name="Guest", is_guest=True)])
+        await db.flush()
+        guest_id = await db.scalar(select(User.id).where(User.is_guest.is_(True)))
+        await db.commit()
+
+    await run(argparse.Namespace(command="status"))
+    status_output = capsys.readouterr().out
+    assert "Pending enrollment: 2" in status_output
+    assert f"Player {admin_id} (admin)" in status_output
+    assert f"Player {guest_id}" not in status_output
+
+    with pytest.raises(SystemExit, match="existing active player"):
+        await run(argparse.Namespace(command="recover", user_id=guest_id))
+    await run(argparse.Namespace(command="recover", user_id=admin_id))
+    assert "single-use recovery link" in capsys.readouterr().out
+    async with async_session() as db:
+        links = list(await db.scalars(select(AuthLink).where(AuthLink.user_id == admin_id)))
+        assert len(links) == 2
+        assert sum(link.consumed_at is None for link in links) == 1
+        assert next(link for link in links if link.consumed_at is None).purpose == "recovery"
 
 
 @pytest.mark.asyncio

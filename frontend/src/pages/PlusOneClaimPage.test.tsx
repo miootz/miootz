@@ -34,7 +34,7 @@ it('shows the inviter and saves the reservation path before sign-in', async () =
 });
 
 it('claims with the signed-in identity without asking for a username', async () => {
-  vi.mocked(useAuth).mockReturnValue({ ...signedOut, me: { user: { id: 20, display_name: 'Ioana Radu', pocket_id_sub: 'guest', avatar_url: null, calculated_skill: null, primary_specialty: null, secondary_specialty: null, is_admin: false }, is_admin: false, auth_groups: ['members'] } });
+  vi.mocked(useAuth).mockReturnValue({ ...signedOut, me: { user: { id: 20, display_name: 'Ioana Radu', is_guest: false, avatar_url: null, calculated_skill: null, primary_specialty: null, secondary_specialty: null, is_admin: false }, is_admin: false, auth_groups: ['members'] } });
   vi.mocked(claimPlusOne).mockResolvedValue({ status: 'claimed', user_id: 20, display_name: 'Ioana Radu', calculated_skill: 3 });
   openClaim();
   fireEvent.click(await screen.findByRole('button', { name: 'Claim my reservation' }));

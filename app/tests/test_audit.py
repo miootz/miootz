@@ -33,10 +33,9 @@ async def setup_db():
     async with async_session() as db:
         db.add(
             User(
-                pocket_id_sub="admin-uuid",
-                sso_display_name="Admin",
-                sso_preferred_username="admin",
-                sso_groups=["admins", "members"],
+                username="admin-uuid",
+                name="Admin",
+                is_admin=True,
             )
         )
         await db.commit()
@@ -93,7 +92,7 @@ async def test_admin_action_is_logged():
         assert row.category == "user"
         assert row.action == "user.created"
         assert row.is_admin is True
-        assert row.username == "admin"
+        assert row.username == "admin-uuid"
         assert row.display_name == "Admin"
         assert "Audited Player" in row.description
         assert row.created_at is not None
@@ -116,9 +115,7 @@ async def test_user_action_is_logged_with_meetup_id():
         assert join.is_admin is False
         assert join.category == "attendance"
         assert join.meetup_id == meetup_id
-        # Mock Pocket ID returns no preferredUsername, so the audit falls
-        # back to the cached display name for the username.
-        assert join.username == "User"
+        assert join.username == "user-uuid"
         created = next(r for r in rows if r.action == "meetup.created")
         assert created.is_admin is True
         assert created.meetup_id == meetup_id
@@ -130,8 +127,8 @@ async def test_user_action_is_logged_with_meetup_id():
 @pytest.mark.asyncio
 async def test_rating_audit_only_identifies_sender():
     async with async_session() as db:
-        sender = User(pocket_id_sub="user-uuid", sso_display_name="Sender")
-        recipient = User(pocket_id_sub="recipient", sso_display_name="Private Recipient")
+        sender = User(username="user-uuid", name="Sender")
+        recipient = User(username="recipient", name="Private Recipient")
         start = utcnow() - timedelta(hours=4)
         meetup = Meetup(start_time=start, location="Private Pitch", max_players=10)
         db.add_all([sender, recipient, meetup, RatingSettings(id=1, peer_rating_mode="everyone")])

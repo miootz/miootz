@@ -47,7 +47,7 @@ it('reports an invalid invite link', async () => {
 it('requires a different signed-in player to sign out before opening the link', async () => {
   vi.mocked(useAuth).mockReturnValue({
     ...signedOut,
-    me: { user: { id: 2, display_name: "Blair", pocket_id_sub: null, is_admin: false }, is_admin: false, auth_groups: [] },
+    me: { user: { id: 2, display_name: "Blair", is_guest: false, is_admin: false }, is_admin: false, auth_groups: [] },
   });
   vi.mocked(previewLink).mockResolvedValue({ user_id: 1, purpose: "invite", display_name: "Alex" });
   openWelcome();

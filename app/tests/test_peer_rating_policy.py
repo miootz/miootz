@@ -30,7 +30,7 @@ async def peer_data():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-        users = [User(id=i, sso_display_name=f"Player {i}") for i in range(1, 8)]
+        users = [User(id=i, name=f"Player {i}") for i in range(1, 8)]
         meetup = Meetup(
             start_time=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=5),
             location="Pitch",
@@ -193,7 +193,7 @@ async def test_claim_transfers_the_guest_in_substitution_snapshots(
         select(MatchSubstitution).where(MatchSubstitution.clock_secs.is_not(None))
     )
     sub.old_team_a_users = json.dumps([1, 7])
-    member = User(id=8, sso_display_name="Member")
+    member = User(id=8, name="Member")
     reservation = GuestPlusOne(
         meetup_id=meetup.id,
         inviter_id=1,

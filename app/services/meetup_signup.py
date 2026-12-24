@@ -1,4 +1,4 @@
-"""Short signup holds ahead of Pocket ID authentication."""
+"""Short signup holds ahead of passkey authentication."""
 
 import hmac
 import os

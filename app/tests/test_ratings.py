@@ -26,7 +26,7 @@ async def setup_db():
 @pytest.mark.asyncio
 async def test_rating_constraint_unattended_meetup():
     async with async_session() as db:
-        auth_user = User(pocket_id_sub="tester-uuid", sso_display_name="tester")
+        auth_user = User(username="tester-uuid", name="tester")
         db.add(auth_user)
         await db.commit()
         await db.refresh(auth_user)
@@ -63,8 +63,8 @@ async def test_rating_constraint_unattended_meetup():
 @pytest.mark.asyncio
 async def test_anonymity_check():
     async with async_session() as db:
-        auth_user = User(pocket_id_sub="tester-uuid", sso_display_name="tester")
-        player = User(pocket_id_sub="test-player1", sso_display_name="player1")
+        auth_user = User(username="tester-uuid", name="tester")
+        player = User(username="test-player1", name="player1")
         db.add_all([auth_user, player])
         await db.commit()
         await db.refresh(auth_user)
@@ -125,8 +125,8 @@ async def test_score_update_verification():
         """)
         await run_sqlite_migrations(conn)
     async with async_session() as db:
-        auth_user = User(pocket_id_sub="tester-uuid", sso_display_name="tester")
-        player1 = User(pocket_id_sub="test-p1", sso_display_name="p1")
+        auth_user = User(username="tester-uuid", name="tester")
+        player1 = User(username="test-p1", name="p1")
         db.add_all([auth_user, player1])
         await db.commit()
         await db.refresh(auth_user)
@@ -202,8 +202,8 @@ async def test_score_update_verification():
 
 async def test_emoji_reviews_count_explicit_neutral_and_apply_fixed_adjustment():
     async with async_session() as db:
-        player = User(pocket_id_sub="peer-recipient", seed_skill=4.2, calculated_skill=4.2)
-        reviewers = [User(pocket_id_sub=f"{name}-uuid") for name in ("tester", "p1", "p2")]
+        player = User(username="peer-recipient", seed_skill=4.2, calculated_skill=4.2)
+        reviewers = [User(username=f"{name}-uuid") for name in ("tester", "p1", "p2")]
         meetup = Meetup(
             start_time=datetime.now(UTC) - timedelta(hours=4),
             location="Test pitch",
@@ -245,8 +245,8 @@ async def test_emoji_reviews_count_explicit_neutral_and_apply_fixed_adjustment()
 @pytest.mark.asyncio
 async def test_rating_context_allows_non_attendee_read_only():
     async with async_session() as db:
-        viewer = User(pocket_id_sub="viewer-uuid", sso_display_name="viewer")
-        player = User(pocket_id_sub="test-player1", sso_display_name="player1")
+        viewer = User(username="viewer-uuid", name="viewer")
+        player = User(username="test-player1", name="player1")
         db.add_all([viewer, player])
         await db.commit()
         await db.refresh(viewer)
@@ -290,11 +290,11 @@ async def test_rating_context_allows_non_attendee_read_only():
 @pytest.mark.asyncio
 async def test_clear_rating_ignores_zero_and_recomputes_remaining_ratings():
     async with async_session() as db:
-        tester = User(pocket_id_sub="tester-uuid", sso_display_name="Tester")
-        other = User(pocket_id_sub="p1-uuid", sso_display_name="Other")
-        legacy = User(pocket_id_sub="p2-uuid", sso_display_name="Legacy")
+        tester = User(username="tester-uuid", name="Tester")
+        other = User(username="p1-uuid", name="Other")
+        legacy = User(username="p2-uuid", name="Legacy")
         player = User(
-            pocket_id_sub="user-uuid", sso_display_name="Player",
+            username="user-uuid", name="Player",
             seed_skill=3.5, calculated_skill=3.5,
         )
         meetup = Meetup(

@@ -21,7 +21,6 @@ _EXCLUDED_TABLES = {
     "chat_messages", "chat_receipts", "meetup_analytics", "meetup_rating_snapshots"}
 _EXCLUDED_COLUMNS = {
     "users": {"calculated_skill", "webauthn_user_handle", "avatar_version"},
-    "invite_tokens": {"token"},
     "guest_plus_ones": {"claim_token"},
     "web_push_subscriptions": {"endpoint", "p256dh", "auth"},
     "match_editor_lease": {"release_token"},
@@ -49,7 +48,7 @@ values remain valid JSON and are not escaped.
 
 This dataset excludes chat, audit logs, calculated skill, rankings,
 avatar images, passkeys, sessions, challenges and account links. It
-also omits invite tokens (the invites' primary key), guest claim tokens, push
+also omits guest claim tokens, push
 endpoints and keys, and editor release tokens. The remaining data includes
 personal information.
 """

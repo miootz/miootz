@@ -37,7 +37,7 @@ async def client() -> AsyncClient:
 
 
 async def user_id_by_sub(db, sub: str) -> int:
-    res = await db.execute(select(User).where(User.pocket_id_sub == sub))
+    res = await db.execute(select(User).where(User.username == sub))
     return res.scalar_one().id
 
 

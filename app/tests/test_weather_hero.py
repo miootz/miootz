@@ -54,7 +54,7 @@ async def user_id(ac, token: str) -> int:
     async with AsyncSession(engine) as db:
         return (
             await db.execute(
-                select(User).where(User.pocket_id_sub == f"{token}-uuid")
+                select(User).where(User.username == f"{token}-uuid")
             )
         ).scalar_one().id
 

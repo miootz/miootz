@@ -304,7 +304,7 @@ export function ProfilePage() {
   }
 
   const u = me.user;
-  const displayName = u.display_name ?? u.pocket_id_sub ?? "—";
+  const displayName = u.display_name ?? "—";
   const avatarUrl = u.avatar_url ?? undefined;
 
   const pushEnabled = import.meta.env.PROD && pushSupported();

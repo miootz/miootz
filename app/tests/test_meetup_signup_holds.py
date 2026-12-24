@@ -30,7 +30,7 @@ async def signup(monkeypatch, tmp_path):
         await conn.run_sync(Base.metadata.create_all)
     async with async_session() as db:
         meetup = Meetup(start_time=utcnow() + timedelta(days=1), location="Pitch", min_players=1, max_players=1)
-        users = [User(pocket_id_sub=f"p{i}-uuid") for i in range(1, 4)]
+        users = [User(username=f"p{i}-uuid") for i in range(1, 4)]
         db.add_all([meetup, *users])
         await db.commit()
         meetup_id = meetup.id
@@ -87,7 +87,7 @@ async def test_expiry_preserves_fifo_and_cannot_restart_hold(signup):
     assert (await client.post(join_url, params={"reservation_id": result["hold_id"]}, headers=auth(1))).status_code == 409
     assert await run_due_jobs() == 1
     async with async_session() as db:
-        status = dict((await db.execute(select(User.pocket_id_sub, Attendance.status).join(Attendance))).all())
+        status = dict((await db.execute(select(User.username, Attendance.status).join(Attendance))).all())
         assert status == {"p2-uuid": "confirmed", "p3-uuid": "waitlisted"}
     assert (await client.post(join_url, headers=auth(1))).json()["status"] == "waitlisted"
 

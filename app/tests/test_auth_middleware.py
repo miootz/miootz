@@ -1,271 +1,113 @@
-"""Tests for Pocket ID JWT auth middleware."""
-
-import asyncio
-from datetime import UTC, timedelta
+"""Authentication boundaries for native sessions and the isolated demo."""
 
 import pytest
+from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from pydantic import ValidationError
 
 from app.api import middleware
 from app.api.main import app
-from app.core.database import async_session, engine, Base
-from app.core.timeutil import utcnow
-
+from app.core.config import Settings, settings
+from app.core.database import Base, async_session, engine
 from app.models.user import User
+from app.services.native_auth import create_session
 
-REAL_AUTH_GATE = True
+DEFAULT_DEMO_RESOLVER = middleware.resolve_demo_user
+ORIGIN = "https://app.test"
 
 
-@pytest.fixture(scope="function")
-async def setup_user():
+@pytest.fixture
+async def accounts(monkeypatch):
+    monkeypatch.setattr(settings, "AUTH_MODE", "native")
+    monkeypatch.setattr(settings, "PUBLIC_APP_URL", ORIGIN)
+    monkeypatch.setattr(settings, "WEBAUTHN_RP_ID", "")
+    monkeypatch.setattr(settings, "WEBAUTHN_AUTH_ORIGIN", "")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-    async with async_session() as meetup:
-        meetup.add(
-            User(
-                pocket_id_sub="user-uuid",
-                sso_display_name="User",
-                sso_groups=["members"],
-            )
-        )
-        meetup.add(
-            User(
-                pocket_id_sub="admin-uuid",
-                sso_display_name="Admin",
-                sso_groups=["admins", "members"],
-            )
-        )
-        await meetup.commit()
-    yield
-
-
-@pytest.mark.asyncio
-async def test_missing_token_returns_401(setup_user):
-    """Requests without a valid Bearer token should get 401 on protected routes."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get("/me")
-    assert r.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_valid_token_resolves_user(setup_user):
-    """Valid token should resolve the user and return 200."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get(
-            "/me",
-            headers={"Authorization": "Bearer usertoken"},
-        )
-    assert r.status_code == 200
-    body = r.json()
-    assert body.get("is_admin") is False
-    assert body["user"]["display_name"] == "User"
-    assert body["user"]["pocket_id_sub"] == "user-uuid"
-
-
-@pytest.mark.asyncio
-async def test_admin_token_grants_admin(setup_user):
-    """Token with 'admins' group should grant admin."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get(
-            "/me",
-            headers={"Authorization": "Bearer admintoken"},
-        )
-    assert r.status_code == 200
-    body = r.json()
-    assert body.get("is_admin") is True
-
-
-async def test_background_sync_removes_revoked_admin_group(setup_user, monkeypatch):
     async with async_session() as db:
-        user = (await db.execute(select(User).where(User.pocket_id_sub == "admin-uuid"))).scalar_one()
-        user.sso_synced_at = utcnow() - timedelta(minutes=6)
-        await db.commit()
-
-    async def demoted_user(subject):
-        assert subject == "admin-uuid"
-        return {"userGroups": [{"name": "members"}]}
-
-    monkeypatch.setattr(middleware, "get_user_by_id", demoted_user)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        headers = {"Authorization": "Bearer admintoken"}
-        assert (await ac.get("/me", headers=headers)).json()["is_admin"] is True
-        await asyncio.gather(*middleware._pending_sso_syncs)
-        assert (await ac.get("/me", headers=headers)).json()["is_admin"] is False
-
-
-async def test_background_sync_refreshes_member_name_after_five_minutes(setup_user, monkeypatch):
-    async with async_session() as db:
-        user = await db.scalar(select(User).where(User.pocket_id_sub == "user-uuid"))
-        user.sso_synced_at = utcnow() - timedelta(minutes=6)
-        await db.commit()
-
-    async def renamed_user(subject):
-        assert subject == "user-uuid"
-        return {"displayName": "Updated Name", "userGroups": [{"name": "members"}]}
-
-    monkeypatch.setattr(middleware, "get_user_by_id", renamed_user)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        headers = {"Authorization": "Bearer usertoken"}
-        assert (await ac.get("/me", headers=headers)).json()["user"]["display_name"] == "User"
-        await asyncio.gather(*middleware._pending_sso_syncs)
-        assert (await ac.get("/me", headers=headers)).json()["user"]["display_name"] == "Updated Name"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("token", ["newusertoken", "noinvitetoken"])
-async def test_unknown_legacy_account_needs_invitation(setup_user, token):
-    """A directory group alone cannot create or recreate a deleted player."""
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        r = await ac.get("/me", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 403
-    assert "invite" in r.json()["detail"].lower()
-
-
-@pytest.mark.asyncio
-async def test_health_route_public(setup_user):
-    """Health check should be accessible without auth."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get("/health")
-    assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
-
-
-@pytest.mark.asyncio
-async def test_default_deny_on_data_endpoints(setup_user):
-    """Anonymous requests to roster/chat/SSE/weather endpoints must be 401.
-
-    These were the unauthenticated leaks found in the security audit — the
-    middleware is default-deny now, so no endpoint relies on its own check.
-    """
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        for path in (
-            "/meetups",
-            "/meetups/1",
-            "/meetups/1/teams",
-            "/meetups/1/scores",
-            "/meetups/1/plus-one",
-            "/meetups/1/chat",
-            "/meetups/1/chat/events",
-            "/meetups/1/data/events",
-        ):
-            r = await ac.get(path)
-            assert r.status_code == 401, f"{path} returned {r.status_code}"
-        r = await ac.post("/meetups/1/weather/refresh")
-        assert r.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_invalid_token_rejected_everywhere(setup_user):
-    """A bogus token must not reach protected endpoints."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get("/meetups", headers={"Authorization": "Bearer bogus-token"})
-    assert r.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_plus_one_preview_stays_public(setup_user):
-    """Guest claim preview is a capability URL — no 401 without a token."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get("/meetups/plus-one/nonexistent-token")
-    assert r.status_code == 404  # endpoint reachable, token unknown
-
-
-@pytest.mark.asyncio
-async def test_query_token_only_accepted_on_sse_paths(setup_user):
-    """`?access_token=` is honored on SSE paths only, never on regular APIs
-    (keeps tokens out of access logs for ordinary calls)."""
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        r = await ac.get("/me?access_token=usertoken")
-        assert r.status_code == 401
-        # SSE without any token: rejected before streaming starts
-        r = await ac.get("/meetups/1/chat/events")
-        assert r.status_code == 401
-        r = await ac.get("/meetups/1/chat/events?access_token=bogus")
-        assert r.status_code == 401
-
-
-@pytest.mark.parametrize("groups,is_admin", [([{"name": "members"}], False), ([], True)])
-async def test_existing_user_linked_via_invite_token(setup_user, monkeypatch, groups, is_admin):
-    """Existing user with invite token should be linked to Pocket ID on first auth."""
-    from app.models.invite import InviteToken
-
-    async def redeemed_token(subject):
-        assert subject == "new-sso-user-uuid"
-        return "test-signup-token"
-
-    async def invited_user(subject):
-        assert subject == "new-sso-user-uuid"
-        return {"displayName": "New SSO User", "userGroups": groups}
-
-    monkeypatch.setattr(middleware, "get_user_by_id", invited_user)
-
-    # Create an existing user without pocket_id_sub
-    async with async_session() as db:
-        user = User(sso_display_name="Pre-Existing Player", is_admin=is_admin, seed_skill=4.0)
-        db.add(user)
+        player = User(name="Player")
+        admin = User(name="Admin", is_admin=True)
+        db.add_all([player, admin])
         await db.flush()
-        user_id = user.id
-
-        from datetime import datetime, timedelta
-
-        # Create an invite token linked to this user
-        invite = InviteToken(
-            token="test-signup-token",
-            first_name="Pre-Existing",
-            last_name="Player",
-            expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=7),
-            user_id=user_id,
-        )
-        db.add(invite)
+        _, player_token = await create_session(db, player.id)
+        _, admin_token = await create_session(db, admin.id)
         await db.commit()
+        return {"player": (player.id, player_token), "admin": (admin.id, admin_token)}
 
+
+async def test_native_sessions_resolve_local_roles_and_reject_account_switch(accounts):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        assert (await client.get("/me")).status_code == 401
+        for role, expected_admin in (("player", False), ("admin", True)):
+            user_id, token = accounts[role]
+            client.cookies.set("miootz_session", token)
+            result = await client.get("/me")
+            assert result.status_code == 200
+            assert result.json()["user"]["id"] == user_id
+            assert result.json()["is_admin"] is expected_admin
+            assert (await client.get("/me", headers={"X-Miootz-User": "999"})).status_code == 409
+
+
+async def test_native_rejects_bearer_and_query_tokens_even_with_demo_resolver(accounts, monkeypatch):
+    async def forbidden_resolver(db, token):
+        raise AssertionError("Native mode must not consult the demo resolver")
+
+    monkeypatch.setattr(middleware, "resolve_demo_user", forbidden_resolver)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        assert (await client.get("/me", headers={"Authorization": "Bearer admin"})).status_code == 401
+        assert (await client.get("/me?access_token=admin")).status_code == 401
+        assert (await client.get("/meetups/1/chat/events?access_token=admin")).status_code == 401
+
+
+async def test_native_requires_origin_and_header_for_mutations(accounts):
+    _, token = accounts["player"]
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as ac:
-        async def unavailable(_subject):
-            raise middleware.SignupAuditUnavailable
+        transport=ASGITransport(app=app), base_url=ORIGIN, cookies={"miootz_session": token}
+    ) as client:
+        body = {"primary_specialty": "ATT"}
+        assert (await client.patch("/users/me", json=body)).status_code == 403
+        assert (await client.patch("/users/me", json=body, headers={"Origin": ORIGIN})).status_code == 403
+        assert (await client.patch("/users/me", json=body, headers={"Origin": "https://elsewhere.test", "X-Miootz": "1"})).status_code == 403
+        assert (await client.patch("/users/me", json=body, headers={"Origin": ORIGIN, "X-Miootz": "1"})).status_code == 200
 
-        headers = {"Authorization": "Bearer newusertoken"}
-        monkeypatch.setattr(middleware, "get_redeemed_signup_token", unavailable)
-        assert (await ac.get("/me", headers=headers)).status_code == 503
 
-        monkeypatch.setattr(middleware, "get_redeemed_signup_token", redeemed_token)
-        r = await ac.get("/me", headers=headers)
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["is_admin"] is is_admin
-    # Should be the existing user, not a new JIT user
-    assert body["user"]["id"] == user_id
-    assert body["user"]["display_name"] == "New SSO User"  # SSO data synced
-    assert body["user"]["pocket_id_sub"] == "new-sso-user-uuid"
+async def test_public_capabilities_and_retired_routes(accounts):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url=ORIGIN) as client:
+        assert (await client.get("/health")).json() == {"status": "ok"}
+        assert (await client.get("/meetups/plus-one/nonexistent-token")).status_code == 404
+        assert (await client.get("/meetups")).status_code == 401
+        client.cookies.set("miootz_session", accounts["admin"][1])
+        assert (await client.get("/invites/status")).status_code == 404
+        result = await client.post("/auth/migration/nonce", headers={"Origin": ORIGIN, "X-Miootz": "1"})
+        assert result.status_code == 404
 
-    # Verify invite was marked as used
-    async with async_session() as db:
-        from sqlalchemy import select
 
-        result = await db.execute(
-            select(InviteToken).where(InviteToken.token == "test-signup-token")
-        )
-        invite = result.scalar_one_or_none()
-        assert invite is not None
-        assert invite.used is True
-        assert invite.pocket_id_user_id == "new-sso-user-uuid"
-        assert (await db.get(User, user_id)).seed_skill == 4.0
+async def test_demo_resolver_is_required_and_only_demo_streams_accept_query_tokens(accounts, monkeypatch):
+    monkeypatch.setattr(settings, "AUTH_MODE", "demo")
+    probe = FastAPI()
+    probe.add_middleware(middleware.AuthMiddleware)
+
+    @probe.get("/me")
+    @probe.get("/data/events")
+    async def identity(request: Request):
+        return {"id": request.state.user.id, "is_admin": request.state.is_admin}
+
+    async with AsyncClient(transport=ASGITransport(app=probe), base_url=ORIGIN) as client:
+        monkeypatch.setattr(middleware, "resolve_demo_user", DEFAULT_DEMO_RESOLVER)
+        assert (await client.get("/me", headers={"Authorization": "Bearer admin"})).status_code == 401
+
+        async def resolve(db, token):
+            return await db.get(User, accounts["admin"][0]) if token == "admin" else None
+
+        monkeypatch.setattr(middleware, "resolve_demo_user", resolve)
+        assert (await client.get("/me?access_token=admin")).status_code == 401
+        result = await client.get("/me", headers={"Authorization": "Bearer admin"})
+        assert result.json() == {"id": accounts["admin"][0], "is_admin": True}
+        result = await client.get("/data/events?access_token=admin")
+        assert result.json() == {"id": accounts["admin"][0], "is_admin": True}
+
+
+def test_transition_mode_is_rejected():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, AUTH_MODE="transition")

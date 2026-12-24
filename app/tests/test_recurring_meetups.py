@@ -190,7 +190,7 @@ async def test_create_game_template_admin():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         async with AsyncSession(engine) as db:
-            u = User(pocket_id_sub="adm-uuid", sso_display_name="adm", is_admin=True)
+            u = User(username="adm-uuid", name="adm", is_admin=True)
             db.add(u)
             await db.commit()
 
@@ -230,7 +230,7 @@ async def test_create_game_template_announce_defaults_to_next_day_noon():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         async with AsyncSession(engine) as db:
-            u = User(pocket_id_sub="adm-uuid", sso_display_name="adm", is_admin=True)
+            u = User(username="adm-uuid", name="adm", is_admin=True)
             db.add(u)
             await db.commit()
 

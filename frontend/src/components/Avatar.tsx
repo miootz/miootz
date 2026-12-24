@@ -12,7 +12,7 @@ export function Avatar({
 }) {
   const sizeClasses = size === "md" ? "w-9 h-9 text-sm" : "w-7 h-7 text-xs";
 
-  // Pocket ID media URLs can 404 (deleted/never-uploaded avatars). Fall back
+  // Profile pictures can be unavailable. Fall back
   // to the initials tile when the image fails to load instead of showing a
   // broken image icon.
   const [failed, setFailed] = useState(false);

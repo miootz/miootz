@@ -99,9 +99,9 @@ async def seed_demo(db: AsyncSession, *, anchor: datetime, scenario: str) -> dic
             raise ValueError('Demo fixtures require an empty database; existing data is never reset')
 
     members = [User(
-        id=i, pocket_id_sub=f'demo-{i}', sso_display_name=player.name,
-        sso_preferred_username=player.name.lower().replace(' ', '.'),
-        sso_groups=['admins', 'members'] if i == 1 else ['members'], is_admin=i == 1,
+        id=i, name=player.name,
+        username=player.name.lower().replace(' ', '.'),
+        is_admin=i == 1,
         seed_skill=round(_stars(player.overall), 1) if player.overall is not None else None,
         pac=_attribute_stars(player.pace), dri=_attribute_stars(player.dribbling),
         primary_specialty=player.position,
@@ -111,11 +111,11 @@ async def seed_demo(db: AsyncSession, *, anchor: datetime, scenario: str) -> dic
     guest_seed = round(guest.seed_skill or 3.0)
     guest.seed_skill = None
     placeholder = User(
-        id=21, pocket_id_sub='demo-placeholder', sso_display_name=guest.sso_display_name,
+        id=21, is_guest=True, name=guest.name,
         seed_skill=float(guest_seed), pac=guest.pac, dri=guest.dri,
         primary_specialty=guest.primary_specialty,
     )
-    unlinked = User(id=22, sso_display_name='Alfredo Di Stéfano', primary_specialty='ATT')
+    unlinked = User(id=22, name='Alfredo Di Stéfano', primary_specialty='ATT')
     db.add_all([*members, placeholder, unlinked])
     await db.flush()
 

@@ -48,7 +48,7 @@ async def test_rating_reminder_queued_repointed_and_dropped():
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         async with AsyncSession(engine) as db:
             db.add(
-                User(pocket_id_sub="admin-uuid", sso_display_name="Admin", is_admin=True)
+                User(username="admin-uuid", name="Admin", is_admin=True)
             )
             await db.commit()
 
@@ -137,7 +137,7 @@ async def test_due_jobs_can_write_and_overlapping_polls_claim_once(monkeypatch):
             await release_first.wait()
         async with AsyncSession(engine) as db:
             await db.execute(text("BEGIN IMMEDIATE"))
-            db.add(User(sso_display_name=f"Job {ref_id}"))
+            db.add(User(name=f"Job {ref_id}"))
             await db.commit()
         processed.append(ref_id)
 

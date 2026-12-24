@@ -1,13 +1,13 @@
 from datetime import UTC, date, datetime, time
 import json
 import sqlite3
-from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.models.game_template import GameTemplate
+from app.models.user import User
 
 from scripts.import_team_maker import (
     AWARD_SOURCE,
@@ -110,11 +110,13 @@ async def test_team_maker_import_is_idempotent(tmp_path):
         "Taylor Mock": 0,
     }
     database = tmp_path / "miootz.db"
-    subject = str(UUID(int=1))
+    subject = 101
     engine = create_engine(f"sqlite:///{database}")
     try:
         GameTemplate.__table__.create(engine)
+        User.__table__.create(engine)
         with Session(engine) as db:
+            db.add(User(id=subject, name="Existing player", webauthn_user_handle="existing"))
             db.add(
                 GameTemplate(
                     id=1,
@@ -226,8 +228,8 @@ async def test_team_maker_import_is_idempotent(tmp_path):
         ).fetchone()[0]
         assert set(json.loads(old)) - set(json.loads(new)) == {taylor}
         db.execute(
-            "UPDATE users SET sso_preferred_username = 'updated', seed_skill = 3, pac = 2.5 "
-            "WHERE pocket_id_sub = ?",
+            "UPDATE users SET username = 'updated', seed_skill = 3, pac = 2.5 "
+            "WHERE id = ?",
             (subject,),
         )
         db.execute(
@@ -249,7 +251,7 @@ async def test_team_maker_import_is_idempotent(tmp_path):
     assert await run_import({}) == []
     with sqlite3.connect(database) as db:
         assert db.execute(
-            "SELECT seed_skill, calculated_skill, pac FROM users WHERE pocket_id_sub = ?",
+            "SELECT seed_skill, calculated_skill, pac FROM users WHERE id = ?",
             (subject,),
         ).fetchone() == (3.0, 3.0, 2.5)
         assert db.execute(
@@ -278,8 +280,8 @@ async def test_team_maker_import_is_idempotent(tmp_path):
         before = list(db.iterdump())
 
     assert await run_import({}) == []
-    with pytest.raises(ValueError, match="existing Pocket ID link"):
-        await run_import({"Alex Example": str(UUID(int=2))})
+    with pytest.raises(ValueError, match="existing player link"):
+        await run_import({"Alex Example": 102})
     with sqlite3.connect(database) as db:
         assert list(db.iterdump()) == before
 

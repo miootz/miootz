@@ -109,9 +109,6 @@ def current_user(request: Request) -> User:
 
 async def require_enrollment_identity(db: AsyncSession, request: Request) -> User:
     user = current_user(request)
-    if getattr(request.state, "migration_verified", False):
-        # The middleware accepts this state only after validating the legacy identity.
-        return user
     await require_recent_auth(db, request)
     return user
 
@@ -126,7 +123,6 @@ async def create_challenge(
     retry_passkey_id: int | None = None,
     link_hash: str | None = None,
     user_handle: bytes | None = None,
-    legacy_verified: bool = False,
 ) -> str:
     raw = secrets.token_urlsafe(32)
     now = utcnow()
@@ -141,7 +137,6 @@ async def create_challenge(
             retry_passkey_id=retry_passkey_id,
             link_hash=link_hash,
             user_handle=user_handle,
-            legacy_verified=legacy_verified,
             created_at=now,
             expires_at=now + CHALLENGE_LIFETIME,
         )
@@ -169,7 +164,6 @@ async def take_challenge(db: AsyncSession, raw: str, purpose: str) -> dict:
             AuthChallenge.retry_passkey_id,
             AuthChallenge.link_hash,
             AuthChallenge.user_handle,
-            AuthChallenge.legacy_verified,
         )
     )
     row = (await db.execute(stmt)).mappings().one_or_none()
@@ -188,15 +182,6 @@ def validate_challenge_identity(request: Request, challenge: dict) -> None:
             user is None
             or user.id != challenge["user_id"]
             or getattr(request.state, "session_id", None) != challenge["session_id"]
-        ):
-            raise HTTPException(
-                status_code=403, detail="Your session changed. Please try again."
-            )
-    elif challenge["legacy_verified"]:
-        if (
-            user is None
-            or user.id != challenge["user_id"]
-            or not getattr(request.state, "migration_verified", False)
         ):
             raise HTTPException(
                 status_code=403, detail="Your session changed. Please try again."
@@ -280,9 +265,6 @@ async def registration_options(
         session_id=None if link else getattr(request.state, "session_id", None),
         link_hash=link.token_hash if link else None,
         user_handle=handle,
-        legacy_verified=bool(
-            not link and getattr(request.state, "migration_verified", False)
-        ),
     )
     return {
         "auth_origin": settings.WEBAUTHN_AUTH_ORIGIN or None,
@@ -376,8 +358,7 @@ async def registration_verify(
         )
     else:
         validate_challenge_identity(request, challenge)
-        if not challenge["legacy_verified"]:
-            await require_recent_auth(db, request)
+        await require_recent_auth(db, request)
         if first_enrollment:
             await db.execute(
                 update(AuthLink)
@@ -385,13 +366,9 @@ async def registration_verify(
                 .values(consumed_at=utcnow())
             )
 
-    if challenge["legacy_verified"] and getattr(
-        request.state, "migration_admin", False
-    ):
-        user.is_admin = True
     user.webauthn_user_handle = b64value(challenge["user_handle"])
     if body.display_name and link and link.purpose == "invite":
-        user.sso_display_name = body.display_name.strip() or user.sso_display_name
+        user.name = body.display_name.strip() or user.name
     transports = body.credential.get("response", {}).get("transports")
     if not isinstance(transports, list):
         transports = []

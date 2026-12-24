@@ -21,7 +21,7 @@ async def test_legacy_chat_ids_never_reuse_deleted_messages(tmp_path):
         await conn.run_sync(Base.metadata.create_all)
         async with AsyncSession(bind=conn) as db:
             db.add_all([
-                User(id=1, sso_display_name="Alice"),
+                User(id=1, name="Alice"),
                 Meetup(id=1, start_time=datetime(2026, 1, 1), location="Pitch"),
             ])
             await db.flush()

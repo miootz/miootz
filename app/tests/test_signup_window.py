@@ -32,7 +32,7 @@ async def scheduled(monkeypatch):
             start_time=MEETUP_START, location="Pitch",
             min_players=1, max_players=5, game_template=template,
         )
-        db.add_all([template, meetup, User(pocket_id_sub="p1-uuid")])
+        db.add_all([template, meetup, User(username="p1-uuid")])
         await db.commit()
         meetup_id = meetup.id
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

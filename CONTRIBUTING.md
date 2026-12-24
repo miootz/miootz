@@ -16,7 +16,6 @@ explains in full:
   `docker compose up` (`cp .env.example .env`, and `cp .env.dev.example
   .env.dev` for dev).
 - Hostnames are parameterized as `${API_DOMAIN}` and `${APP_DOMAIN}`.
-  The optional Pocket ID transition also uses `${AUTH_DOMAIN}`.
 
 ## Toolchain Versions
 
@@ -88,7 +87,7 @@ optional, e.g. `fix(push): ...`).
   `.env.example` / `.env.dev.example` are committed, with placeholder
   values (no live keys, no live hostnames).
 - **Never write a live hostname** in committed files. Use parameterized
-  `${AUTH_DOMAIN}`-style placeholders, or documented local-dev examples
+  `${APP_DOMAIN}`-style placeholders, or documented local-dev examples
   like `*.miootz.local`. Keep real player data, venue settings, and workbook
   exports outside version control. Use fictional fixtures in tests and demos.
 

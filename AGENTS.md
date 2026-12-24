@@ -13,14 +13,10 @@ React SPA, native passkey authentication, SQLite, Traefik and Web Push.
   challenge expiry and single-use semantics.
 - **Invitations** link a new credential to an existing player. Admin recovery
   and the local CLI issue time-limited, single-use enrollment links.
-- **Migration** can retain the original passkey hostname in native mode with
-  the offline `import-passkeys` CLI and `WEBAUTHN_RP_ID` plus
-  `WEBAUTHN_AUTH_ORIGIN`. Keep the import ledger private and preserve it
-  across recovery and deletion to prevent reimporting revoked credentials.
-  Alternatively, temporarily use `AUTH_MODE=transition` and the Compose
-  `transition` profile to let linked Pocket ID users enroll a native
-  passkey. Pocket ID remains on v2.19.3 during this transition. Do not remove
-  its configuration or data until account enrollment and recovery are verified.
+- **Migration** from Pocket ID must be completed and verified on v2.0.3
+  before upgrading to v2.1.0. Preserve the private import ledger across recovery
+  and deletion. Retain `WEBAUTHN_RP_ID` and `WEBAUTHN_AUTH_ORIGIN` when
+  imported passkeys require their original hostname.
 - **Frontend** lives in `frontend/` and calls the API same-origin under
   `/api`. The app uses a secure session cookie. Its demo runs separately with
   fictional accounts and isolated data.
@@ -72,7 +68,7 @@ React SPA, native passkey authentication, SQLite, Traefik and Web Push.
 | `scripts/import_team_maker.py` | Rerunnable spreadsheet history import |
 | `frontend/src/auth/` | Browser authentication and session state |
 | `frontend/src/api/client.ts` | Same-origin API requests |
-| `docs/DEPLOYMENT.md` | Production deployment, transition and rollback |
+| `docs/DEPLOYMENT.md` | Production deployment, upgrades and rollback |
 | `docs/DEMO.md` | Demo operation and scenarios |
 | `docs/SEASONS.md` | Season and rankings rules |
 | `SECURITY.md` | Vulnerability reporting |

@@ -19,7 +19,6 @@ from app.models.award import WeatherHeroAward
 from app.models.game_template import GameTemplate  # noqa: F401  (FK target)
 from app.models.game_template_subscription import GameTemplateSubscription
 from app.models.guest_plus_one import GuestPlusOne
-from app.models.invite import InviteToken
 from app.models.match import MatchPenalty, MeetupMatch, MatchSubstitution, PenaltyMiss
 from app.models.match_editor_lease import MatchEditorLease
 from app.models.match_goal import MatchGoal
@@ -147,7 +146,6 @@ async def delete_user_children(db: AsyncSession, user_id: int) -> None:
         delete(GameTemplateSubscription).where(
             GameTemplateSubscription.user_id == user_id
         ),
-        delete(InviteToken).where(InviteToken.user_id == user_id),
         delete(ChatMessage).where(ChatMessage.user_id == user_id),
     ):
         await db.execute(stmt)

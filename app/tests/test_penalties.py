@@ -60,7 +60,7 @@ async def make_tied_first_match(ac: AsyncClient):
         ids = {
             token: (
                 await db.execute(
-                    select(User).where(User.pocket_id_sub == f"{token}-uuid")
+                    select(User).where(User.username == f"{token}-uuid")
                 )
             ).scalar_one().id
             for token in ("p1", "p2", "p3", "p4", "p5")

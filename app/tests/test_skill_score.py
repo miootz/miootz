@@ -29,18 +29,18 @@ async def setup_db():
 async def test_skill_score_calculation_logic():
     async with async_session() as db:
         auth_user = User(
-            pocket_id_sub="tester-uuid",
-            sso_display_name="tester",
+            username="tester-uuid",
+            name="tester",
         )
         # Seed rating as an admin would at player creation.
         player = User(
-            pocket_id_sub="test-p1",
-            sso_display_name="p1",
+            username="test-p1",
+            name="p1",
             seed_skill=3.0,
             calculated_skill=3.0,
         )
-        rater1 = User(pocket_id_sub="p1-uuid", sso_display_name="r1")
-        rater2 = User(pocket_id_sub="p2-uuid", sso_display_name="r2")
+        rater1 = User(username="p1-uuid", name="r1")
+        rater2 = User(username="p2-uuid", name="r2")
         db.add_all([auth_user, player, rater1, rater2])
         await db.commit()
         await db.refresh(auth_user)
@@ -114,8 +114,8 @@ async def test_skill_score_calculation_logic():
 async def test_seed_skill_persists_without_peer_ratings():
     async with async_session() as db:
         player = User(
-            pocket_id_sub="test-p1",
-            sso_display_name="p1",
+            username="test-p1",
+            name="p1",
             seed_skill=3.0,
             calculated_skill=3.0,
         )
@@ -134,7 +134,7 @@ async def test_seed_skill_persists_without_peer_ratings():
 async def test_peer_decay_counts_meetups_and_weights_averages_not_vote_counts():
     now = datetime.now(UTC)
     async with async_session() as db:
-        db.add_all(User(id=i, pocket_id_sub=f"peer-{i}") for i in range(1, 6))
+        db.add_all(User(id=i, username=f"peer-{i}") for i in range(1, 6))
         db.add_all(
             Meetup(
                 id=mid,
@@ -278,7 +278,7 @@ async def test_attributes_in_rankings_profile_and_admin_edit():
             db, anchor=datetime.now(UTC).replace(tzinfo=None), scenario="squad"
         )
         admin = await db.get(User, 1)
-        admin.pocket_id_sub = "admin-uuid"
+        admin.username = "admin-uuid"
         await db.commit()
 
     async with AsyncClient(
@@ -359,8 +359,8 @@ def test_draft_skill_uses_three_for_unrated_players_and_preserves_zero():
 async def test_rating_breakdown_shows_peer_influence_and_drops_old_meetups():
     now = datetime.now(UTC)
     async with async_session() as db:
-        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
-        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(User(id=1, username="p1", seed_skill=3.0))
+        db.add_all(User(id=i, username=f"r{i}") for i in range(2, 5))
         db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
         db.add(Meetup(id=1, start_time=now - timedelta(days=3), location="P", max_players=10))
         db.add_all(
@@ -392,8 +392,8 @@ async def test_rating_breakdown_shows_peer_influence_and_drops_old_meetups():
 async def test_rating_breakdown_labels_miss_decay_per_meetup():
     now = datetime.now(UTC)
     async with async_session() as db:
-        db.add(User(id=1, pocket_id_sub="p1", seed_skill=3.0))
-        db.add_all(User(id=i, pocket_id_sub=f"r{i}") for i in range(2, 5))
+        db.add(User(id=1, username="p1", seed_skill=3.0))
+        db.add_all(User(id=i, username=f"r{i}") for i in range(2, 5))
         db.add(RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone"))
         db.add_all(
             Meetup(id=mid, start_time=now - timedelta(days=age), location="P", max_players=10)
@@ -425,7 +425,7 @@ async def test_disabling_computation_uses_base_everywhere_without_loading_attrib
             db, anchor=datetime.now(UTC).replace(tzinfo=None), scenario="squad"
         )
         admin = await db.get(User, 1)
-        admin.pocket_id_sub = "admin-uuid"
+        admin.username = "admin-uuid"
         await db.commit()
 
     async def unavailable(*args, **kwargs):

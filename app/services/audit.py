@@ -46,15 +46,15 @@ def log_action(
 ) -> None:
     """Record an action; never raises, never blocks the caller."""
     user = getattr(request.state, "user", None)
-    username = getattr(user, "sso_preferred_username", None) or getattr(
-        user, "sso_display_name", None
+    username = getattr(user, "username", None) or getattr(
+        user, "name", None
     )
     task = asyncio.create_task(
         _insert(
             created_at=utcnow(),
             user_id=user.id if user is not None else None,
             username=username,
-            display_name=getattr(user, "sso_display_name", None),
+            display_name=getattr(user, "name", None),
             is_admin=bool(getattr(request.state, "is_admin", False)),
             category=category,
             action=action,

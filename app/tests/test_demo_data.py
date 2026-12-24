@@ -137,8 +137,8 @@ async def test_demo_scenarios_have_complete_repeatable_states(scenario):
         u20 = await db.get(User, 20)
         u21 = await db.get(User, 21)
         assert u20 is not None and u21 is not None
-        assert u20.pocket_id_sub != u21.pocket_id_sub
-        assert u20.sso_display_name == u21.sso_display_name == "Marco van Basten"
+        assert not u20.is_guest and u21.is_guest
+        assert u20.name == u21.name == "Marco van Basten"
         assert u20.primary_specialty == u21.primary_specialty == "ATT"
         if scenario == "full":
             users = {user.id: user for user in await db.scalars(select(User))}

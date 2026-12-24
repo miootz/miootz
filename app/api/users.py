@@ -74,7 +74,7 @@ async def admin_create_user(
         )
 
     user = User(
-        sso_display_name=f"{first_name} {last_name}".strip(),
+        name=f"{first_name} {last_name}".strip(),
         seed_skill=body.calculated_skill,
         calculated_skill=body.calculated_skill,
     )
@@ -90,8 +90,8 @@ async def admin_create_user(
 
     return {
         "id": user.id,
-        "pocket_id_sub": user.pocket_id_sub,
-        "display_name": user.sso_display_name,
+        "is_guest": user.is_guest,
+        "display_name": user.name,
         "username": None,
         "avatar_url": user.avatar_url,
         "calculated_skill": user.calculated_skill,
@@ -101,7 +101,6 @@ async def admin_create_user(
         "primary_specialty": user.primary_specialty,
         "secondary_specialty": user.secondary_specialty,
         "is_admin": user.is_admin,
-        "has_pocket_id": False,
         "has_passkey": False,
         "disabled_at": None,
     }
@@ -114,10 +113,9 @@ async def _account_link(db: AsyncSession, request: Request, user_id: int, purpos
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(404, "User not found")
-    if purpose == "invite" and (user.has_passkey or user.pocket_id_sub):
+    if purpose == "invite" and user.has_passkey:
         raise HTTPException(409, "This player already has an account. Use recovery instead.")
-    legacy_admin = not user.has_passkey and "admins" in (user.sso_groups or [])
-    if user.is_admin or legacy_admin or (user.pocket_id_sub or "").startswith("guest."):
+    if user.is_admin or user.is_guest:
         raise HTTPException(403, "Use the server CLI for administrators. Guests cannot enroll.")
     await require_recent_auth(db, request)
     try:
@@ -166,8 +164,8 @@ async def get_my_profile(
     return {
         "user": {
             "id": current_user.id,
-            "pocket_id_sub": current_user.pocket_id_sub,
-            "display_name": getattr(request.state, "sso_display_name", None),
+            "is_guest": current_user.is_guest,
+            "display_name": current_user.display_name,
             "avatar_url": current_user.avatar_url,
             "calculated_skill": selected_rating(
                 current_user, (await get_rating_settings(db)).computed_scores
@@ -264,7 +262,7 @@ async def update_profile(
         name = (dumped.pop("display_name") or "").strip()
         if not name:
             raise HTTPException(422, "A display name is required.")
-        user.sso_display_name = name
+        user.name = name
 
     for key, value in dumped.items():
         if key in ("primary_specialty", "secondary_specialty") and value == "":
@@ -544,7 +542,7 @@ class AdminUserListOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    pocket_id_sub: str | None
+    is_guest: bool
     display_name: str | None = None
     username: str | None = None
     avatar_url: str | None = None
@@ -558,7 +556,6 @@ class AdminUserListOut(BaseModel):
     primary_specialty: SPECIALTY_OPTIONS | None = None
     secondary_specialty: SPECIALTY_OPTIONS | None = None
     is_admin: bool = False
-    has_pocket_id: bool = False
     has_passkey: bool = False
     disabled_at: datetime | None = None
 
@@ -582,8 +579,7 @@ def _user_out(user: User, computed_scores: bool) -> dict[str, Any]:
     return {
         **AdminUserListOut.model_validate(user).model_dump(),
         "calculated_skill": selected_rating(user, computed_scores),
-        "username": user.sso_preferred_username,
-        "has_pocket_id": bool(user.pocket_id_sub),
+        "username": user.username,
     }
 
 
@@ -601,9 +597,8 @@ async def list_users_admin(
         like = f"%{q.strip()}%"
         stmt = stmt.where(
             or_(
-                User.sso_display_name.ilike(like),
-                User.sso_preferred_username.ilike(like),
-                User.pocket_id_sub.ilike(like),
+                User.name.ilike(like),
+                User.username.ilike(like),
             )
         )
     total = (
@@ -615,7 +610,7 @@ async def list_users_admin(
     rows = (
         (
             await db.execute(
-                stmt.order_by(User.sso_display_name.asc(), User.pocket_id_sub.asc())
+                stmt.order_by(User.name.asc(), User.id.asc())
                 .limit(limit)
                 .offset(offset)
             )
@@ -881,7 +876,7 @@ async def admin_update_user(
 
     if "display_name" in dumped:
         val = dumped.pop("display_name")
-        user.sso_display_name = val if val else None
+        user.name = val if val else None
 
     if "calculated_skill" in dumped:
         dumped.setdefault("seed_skill", dumped.pop("calculated_skill"))
@@ -899,7 +894,7 @@ async def admin_update_user(
         request,
         "user",
         "user.updated",
-        f"Updated user '{user.sso_display_name or user.id}' — changed: {changed}",
+        f"Updated user '{user.name or user.id}' — changed: {changed}",
     )
     return {"message": "User updated successfully"}
 
@@ -919,7 +914,7 @@ async def admin_delete_user(
     user = await db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    del_name = user.sso_display_name or str(user.id)
+    del_name = user.name or str(user.id)
     from app.services.deletes import delete_user_children
 
     await delete_user_children(db, user.id)

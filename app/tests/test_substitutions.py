@@ -36,10 +36,10 @@ async def client() -> AsyncClient:
 
 
 async def create_test_user(
-    db: AsyncSession, display_name: str, pocket_id_sub: str, is_admin: bool = False
+    db: AsyncSession, display_name: str, username: str, is_admin: bool = False
 ) -> User:
     user = User(
-        pocket_id_sub=pocket_id_sub, sso_display_name=display_name, is_admin=is_admin
+        username=username, name=display_name, is_admin=is_admin
     )
     db.add(user)
     await db.commit()
@@ -89,10 +89,10 @@ def roster_ids(match: dict) -> tuple[list[int], list[int]]:
     )
 
 
-async def user_id_by_sub(pocket_id_sub: str) -> int:
+async def user_id_by_sub(username: str) -> int:
     async with AsyncSession(engine) as db:
         res = await db.execute(
-            select(User).where(User.pocket_id_sub == pocket_id_sub)
+            select(User).where(User.username == username)
         )
         return res.scalar_one().id
 
@@ -587,7 +587,7 @@ async def test_parallel_matches_each_have_independent_leases():
             headers=hdr("p2"),
         )
         assert rc.status_code == 409, rc.text
-        assert rc.json()["holder_name"] == "AdminAdm"
+        assert rc.json()["holder_name"] == "ADM"
 
         # Swap on match 2 works under its own lease…
         rs2 = await ac.patch(
