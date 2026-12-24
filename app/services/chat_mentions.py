@@ -23,9 +23,21 @@ async def meetup_members(db: AsyncSession, meetup_id: int) -> list[tuple[int, st
 
 
 def mentioned_user_ids(message: str, members: list[tuple[int, str]]) -> set[int]:
+    """Longest-name-first, non-overlapping matches.
+
+    Boundaries: a name must not be followed by a word character (so `@Al`
+    does not match `@Alex`), and a following period is allowed only when it
+    is not an email domain separator (`@bob@example.com` must not mention bob,
+    while `Thanks @Alex.` must mention Alex).
+    """
     ids: set[int] = set()
+    consumed: list[tuple[int, int]] = []
     for uid, name in sorted(members, key=lambda m: -len(m[1])):
-        # `(?![\w.])` keeps emails like bob@example.com from mentioning bob.
-        if re.search(rf"@{re.escape(name)}(?![\w.])", message, re.IGNORECASE):
+        pattern = rf"@{re.escape(name)}(?![\w])(?!\.(?=\w))"
+        for match in re.finditer(pattern, message, re.IGNORECASE):
+            span = match.span()
+            if any(start < span[1] and span[0] < end for start, end in consumed):
+                continue  # already claimed by a longer name
+            consumed.append(span)
             ids.add(uid)
     return ids

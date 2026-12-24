@@ -169,7 +169,7 @@ function MessageReceipt({ receipt }: { receipt?: ChatReceipts[number] }) {
   );
 }
 
-function MessageGroup({ group, receipts }: { group: ChatMessageGroup; receipts: ChatReceipts }) {
+function MessageGroup({ group, receipts, mentionPattern }: { group: ChatMessageGroup; receipts: ChatReceipts; mentionPattern: RegExp }) {
   const isFirst = group.showHeader;
   const mine = group.isMine;
 
@@ -214,7 +214,7 @@ function MessageGroup({ group, receipts }: { group: ChatMessageGroup; receipts: 
                 mine ? bubbleMine : bubbleOther
               }`}
             >
-              <MentionText text={group.messages[0].text} />
+              <MentionText text={group.messages[0].text} pattern={mentionPattern} />
               {mine && <MessageReceipt receipt={receipts[group.messages[0].id]} />}
             </div>
           </div>
@@ -227,7 +227,7 @@ function MessageGroup({ group, receipts }: { group: ChatMessageGroup; receipts: 
                   mine ? bubbleMine : bubbleOther
                 }`}
               >
-                <MentionText text={m.text} />
+                <MentionText text={m.text} pattern={mentionPattern} />
                 {mine && <MessageReceipt receipt={receipts[m.id]} />}
               </div>
             ))}
@@ -265,9 +265,9 @@ function ScrollToBottomFab({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** Bold `@Name` tokens so mentions stand out in bubbles. */
-function MentionText({ text }: { text: string }) {
-  const parts = text.split(/(@\S+)/g);
+/** Bold actual member mentions (multiword names included) so they stand out. */
+function MentionText({ text, pattern }: { text: string; pattern: RegExp }) {
+  const parts = text.split(pattern);
   return (
     <>
       {parts.map((part, i) =>
@@ -809,6 +809,15 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
 
   const groups = groupMessages(flatMessages, myUserId);
 
+  // Highlight exactly the members' names (multiword included), case-insensitively.
+  const mentionPattern = useMemo(() => {
+    const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const names = members.map((m) => escape(m.display_name)).filter(Boolean);
+    return names.length
+      ? new RegExp(`(@(?:${names.join("|")}))`, "gi")
+      : /(@\S+)/g;
+  }, [members]);
+
   // Interleave date separators
   const rendered: React.ReactNode[] = [];
   let lastDateStr = "";
@@ -824,7 +833,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
       lastDateStr = dateStr;
     }
     rendered.push(
-      <MessageGroup key={`group-${group.messages[0].id}`} group={group} receipts={receipts} />,
+      <MessageGroup key={`group-${group.messages[0].id}`} group={group} receipts={receipts} mentionPattern={mentionPattern} />,
     );
   }
 
@@ -862,7 +871,7 @@ const MeetupChatView: React.FC<MeetupChatProps> = ({
                   <div key={m.id} className="flex gap-2">
                     <Avatar url={m.avatarUrl} username={m.username} />
                     <div className="min-w-0 max-w-[85%] border border-line bg-panel px-3 py-1.5 text-sm text-ink wrap-anywhere">
-                      <MentionText text={m.text} />
+                      <MentionText text={m.text} pattern={mentionPattern} />
                     </div>
                   </div>
                 ))

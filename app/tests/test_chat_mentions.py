@@ -43,6 +43,12 @@ def test_mention_matching_is_case_insensitive_and_boundary_aware():
     assert mentioned_user_ids("no mention", members) == set()
 
 
+def test_longest_name_wins_and_trailing_period_matches():
+    members = [(2, "Alex Smith"), (3, "Alex")]
+    assert mentioned_user_ids("@Alex Smith thanks", members) == {2}
+    assert mentioned_user_ids("Thanks @Alex.", members) == {3}
+
+
 async def test_mention_bypasses_chat_preference(monkeypatch):
     monkeypatch.setattr(web_push.settings, "VAPID_PRIVATE_KEY", "private")
     monkeypatch.setattr(web_push.settings, "VAPID_PUBLIC_KEY", "public")

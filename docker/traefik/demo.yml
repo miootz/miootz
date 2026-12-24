@@ -1,0 +1,13 @@
+http:
+  routers:
+    demo:
+      rule: 'Host(`{{ env "APP_DOMAIN" }}`)'
+      entryPoints:
+        - websecure
+      service: demo
+      tls: {}
+  services:
+    demo:
+      loadBalancer:
+        servers:
+          - url: http://frontend:80
