@@ -298,8 +298,7 @@ export type AdminUserRow = {
   primary_specialty: string | null;
   secondary_specialty: string | null;
   is_admin: boolean;
-  pocket_id_sub: string | null;
-  has_pocket_id: boolean;
+  is_guest: boolean;
   has_passkey?: boolean;
   disabled_at?: string | null;
 };

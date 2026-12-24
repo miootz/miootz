@@ -201,10 +201,7 @@ async def issue_link(
     user = await db.get(User, user_id)
     if user is None or user.disabled_at is not None:
         raise ValueError("Player is unavailable")
-    is_legacy_admin = not user.webauthn_user_handle and "admins" in (
-        user.sso_groups or []
-    )
-    if (user.is_admin or is_legacy_admin) and not allow_admin:
+    if user.is_admin and not allow_admin:
         raise ValueError(
             "Administrator links can only be created through the server CLI"
         )

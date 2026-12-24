@@ -5,19 +5,8 @@ export function apiBase(): string {
   return demoRoom() ? roomPath("/api") : (import.meta.env.VITE_API_BASE as string | undefined) || "/api";
 }
 
-/** Clear persisted OIDC tokens after a hard 401 (meetup no longer valid). */
-function clearStoredTokens(): void {
-  try {
-    localStorage.removeItem(roomStorageKey("miootz_tokens"));
-    localStorage.removeItem(roomStorageKey("miootz_id_token"));
-  } catch {
-    /* ignore */
-  }
-}
-
 // A protected 401 returns the app to its sign-in screen.
 function sessionExpired(): void {
-  clearStoredTokens();
   window.dispatchEvent(new Event("miootz-auth-expired"));
 }
 
@@ -42,8 +31,8 @@ export async function parseApiError(res: Response): Promise<string> {
 }
 
 /**
- * Fetch with auto Bearer token from localStorage.
- * Pass `skipAuth` to skip token injection (public endpoints).
+ * Fetch with the same-origin session cookie.
+ * Pass `skipAuth` for public endpoints.
  */
 export async function apiFetch(
   path: string,
@@ -54,19 +43,12 @@ export async function apiFetch(
     Accept: "application/json",
   };
 
-  // Try to get token from local storage (fallback for non-hook usage)
-  if (!skipAuth) {
+  if (!skipAuth && import.meta.env.VITE_DEMO === "1") {
     try {
       const raw = localStorage.getItem(roomStorageKey("miootz_tokens"));
-      if (raw) {
-        const t = JSON.parse(raw) as { accessToken: string };
-        if (t.accessToken) {
-          headers.Authorization = `Bearer ${t.accessToken}`;
-        }
-      }
-    } catch {
-      /* ignore */
-    }
+      const token = raw ? (JSON.parse(raw) as { accessToken?: string }).accessToken : undefined;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch { /* Ignore malformed demo state. */ }
   }
 
   if (!["GET", "HEAD", "OPTIONS"].includes((init?.method ?? "GET").toUpperCase())) {
@@ -89,8 +71,7 @@ export async function apiFetch(
     },
   });
 
-  // Public endpoints (skipAuth) can 401 without a meetup — clearing tokens
-  // and bouncing to login would trap an otherwise-valid meetup.
+  // A public endpoint can return 401 without expiring the current session.
   if (response.status === 401 && !skipAuth) {
     sessionExpired();
   }

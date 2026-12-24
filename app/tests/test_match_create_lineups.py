@@ -52,7 +52,7 @@ async def make_meetup_with_players(ac: AsyncClient, tokens: list[str]):
         ids = {}
         for t in tokens:
             ids[t] = (
-                await db.execute(select(User).where(User.pocket_id_sub == f"{t}-uuid"))
+                await db.execute(select(User).where(User.username == f"{t}-uuid"))
             ).scalar_one().id
     return sid, ids
 

@@ -83,7 +83,7 @@ async def make_live_setup(ac: AsyncClient, tokens, *, start_offset_minutes: int 
         ids = {}
         for t in tokens:
             res = await db.execute(
-                select(User).where(User.pocket_id_sub == f"{t}-uuid")
+                select(User).where(User.username == f"{t}-uuid")
             )
             ids[t] = res.scalar_one().id
         from sqlalchemy import update
@@ -451,7 +451,7 @@ async def test_keeper_unknown_user_refused():
         async with AsyncSession(engine) as db:
             vrow = (
                 await db.execute(
-                    select(User).where(User.pocket_id_sub == "viewer-uuid")
+                    select(User).where(User.username == "viewer-uuid")
                 )
             ).scalar_one()
         r3 = await ac.post(

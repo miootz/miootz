@@ -18,7 +18,7 @@ vi.mock("../utils/haptics", () => ({ hapticLight: vi.fn() }));
 const player = (id: number, display_name: string) => ({
   id, display_name, username: null, avatar_url: null, calculated_skill: null,
   seed_skill: null, pac: null, dri: null, primary_specialty: null,
-  secondary_specialty: null, is_admin: false, pocket_id_sub: null, has_pocket_id: false,
+  secondary_specialty: null, is_admin: false, is_guest: false, has_passkey: false,
 });
 const detail = {
   attendees: [

@@ -1,4 +1,4 @@
-"""Lightweight additive SQLite migrations (no Alembic)."""
+"""SQLite schema migrations (no Alembic)."""
 
 import json as _json
 import logging
@@ -22,6 +22,41 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             {"n": name},
         )
         return r.scalar_one_or_none() is not None
+
+    # v2.0.3 is the last bridge release. Refuse to orphan linked accounts.
+    if await has_column("users", "pocket_id_sub"):
+        if not await has_column("users", "webauthn_user_handle"):
+            raise RuntimeError("Upgrade through v2.0.3 and enroll passkeys first")
+        missing = await conn.exec_driver_sql("""
+            SELECT 1 FROM users u WHERE pocket_id_sub IS NOT NULL
+              AND pocket_id_sub NOT GLOB 'guest.*'
+              AND disabled_at IS NULL AND (webauthn_user_handle IS NULL OR
+                NOT EXISTS (SELECT 1 FROM auth_passkeys p WHERE p.user_id=u.id))
+            LIMIT 1
+        """)
+        if missing.first():
+            raise RuntimeError("Enroll all linked players on v2.0.3 before upgrading")
+        # Force SQLite to start a transaction before DDL, even in legacy mode.
+        await conn.exec_driver_sql("UPDATE users SET id=id WHERE 0")
+        await conn.exec_driver_sql("ALTER TABLE users ADD COLUMN is_guest BOOLEAN NOT NULL DEFAULT 0")
+        await conn.exec_driver_sql("UPDATE users SET is_guest=1 WHERE pocket_id_sub GLOB 'guest.*'")
+        await conn.exec_driver_sql("ALTER TABLE users RENAME COLUMN sso_display_name TO name")
+        await conn.exec_driver_sql("ALTER TABLE users RENAME COLUMN sso_preferred_username TO username")
+        await conn.exec_driver_sql("DROP INDEX IF EXISTS ix_users_pocket_id_sub")
+        for field in ("pocket_id_sub", "sso_groups", "sso_synced_at"):
+            await conn.exec_driver_sql(f"ALTER TABLE users DROP COLUMN {field}")
+    if await has_column("auth_passkey_imports", "pocket_id_sub"):
+        await conn.exec_driver_sql("DROP INDEX IF EXISTS ix_auth_passkey_imports_pocket_id_sub")
+        await conn.exec_driver_sql(
+            "ALTER TABLE auth_passkey_imports RENAME COLUMN pocket_id_sub TO source_user_id"
+        )
+        await conn.exec_driver_sql(
+            "CREATE INDEX ix_auth_passkey_imports_source_user_id ON auth_passkey_imports(source_user_id)"
+        )
+    if await has_column("auth_challenges", "legacy_verified"):
+        await conn.exec_driver_sql("DELETE FROM auth_challenges WHERE legacy_verified")
+        await conn.exec_driver_sql("ALTER TABLE auth_challenges DROP COLUMN legacy_verified")
+    await conn.exec_driver_sql("DROP TABLE IF EXISTS invite_tokens")
 
     # Receipt cursors rely on message IDs never being reused after deletion.
     # Keep the existing rows, indexes and triggers while enabling SQLite's
@@ -144,19 +179,6 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             text("ALTER TABLE meetups ADD COLUMN manual_teams_json TEXT")
         )
 
-    # (legacy) profile_pic columns are now removed - Pocket ID serves avatars.
-    # Keep this migration for databases that still have the old columns.
-
-    # Game templates: FK on meetups + copy legacy meetup_recurrence_rules → game_templates
-    if not await has_column("users", "pocket_id_sub"):
-        await conn.execute(text("ALTER TABLE users ADD COLUMN pocket_id_sub VARCHAR"))
-        await conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_pocket_id_sub "
-                "ON users (pocket_id_sub)"
-            )
-        )
-
     if not await has_column("meetups", "game_template_id"):
         await conn.execute(
             text("ALTER TABLE meetups ADD COLUMN game_template_id INTEGER")
@@ -185,105 +207,6 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
         await conn.execute(
             text(
                 "ALTER TABLE meetups ADD COLUMN rating_reminder_sent_at TIMESTAMP"
-            )
-        )
-
-    # ── Remove email from users; replace with display_name ──────────────
-    # SQLite < 3.35 can't DROP COLUMN, so recreate the table.
-    if await has_column("users", "email"):
-        await conn.execute(text("DROP TABLE IF EXISTS users_new"))
-        await conn.execute(
-            text(
-                """
-                CREATE TABLE users_new (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username VARCHAR UNIQUE,
-                    phone VARCHAR UNIQUE,
-                    full_name VARCHAR,
-                    profile_pic_original VARCHAR,
-                    profile_pic VARCHAR,
-                    avatar_crop_pixels TEXT,
-                    skill_level INTEGER,
-                    self_assessed_skill INTEGER,
-                    calculated_skill FLOAT,
-                    primary_specialty VARCHAR,
-                    secondary_specialty VARCHAR,
-                    is_admin INTEGER DEFAULT 0,
-                    pocket_id_sub VARCHAR UNIQUE
-                )
-                """
-            )
-        )
-        await conn.execute(
-            text(
-                """
-                INSERT INTO users_new (
-                    id, username, phone, full_name, profile_pic_original,
-                    profile_pic, avatar_crop_pixels, skill_level,
-                    self_assessed_skill, calculated_skill,
-                    primary_specialty, secondary_specialty, is_admin, pocket_id_sub
-                )
-                SELECT
-                    id, username, phone, full_name, profile_pic_original,
-                    profile_pic, avatar_crop_pixels, skill_level,
-                    self_assessed_skill, calculated_skill,
-                    primary_specialty, secondary_specialty, is_admin, pocket_id_sub
-                FROM users
-                """
-            )
-        )
-        await conn.execute(text("DROP TABLE users"))
-        await conn.execute(text("ALTER TABLE users_new RENAME TO users"))
-        # Recreate indexes
-        await conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
-            )
-        )
-        await conn.execute(
-            text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)")
-        )
-        await conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_pocket_id_sub ON users (pocket_id_sub)"
-            )
-        )
-
-    # ── Replace email with first_name + last_name in invite_tokens ──────
-    if await has_column("invite_tokens", "email") and not await has_column(
-        "invite_tokens", "first_name"
-    ):
-        await conn.execute(text("DROP TABLE IF EXISTS invite_tokens_new"))
-        await conn.execute(
-            text(
-                """
-                CREATE TABLE invite_tokens_new (
-                    token VARCHAR PRIMARY KEY,
-                    first_name VARCHAR DEFAULT '',
-                    last_name VARCHAR DEFAULT '',
-                    created_at TIMESTAMP,
-                    expires_at TIMESTAMP,
-                    used INTEGER DEFAULT 0
-                )
-                """
-            )
-        )
-        await conn.execute(
-            text(
-                """
-                INSERT INTO invite_tokens_new (token, created_at, expires_at, used)
-                SELECT token, created_at, expires_at, used FROM invite_tokens
-                """
-            )
-        )
-        await conn.execute(text("DROP TABLE invite_tokens"))
-        await conn.execute(
-            text("ALTER TABLE invite_tokens_new RENAME TO invite_tokens")
-        )
-        await conn.execute(
-            text(
-                "CREATE INDEX IF NOT EXISTS ix_invite_tokens_first_name "
-                "ON invite_tokens (first_name)"
             )
         )
 
@@ -328,178 +251,6 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
             )
         )
 
-    # ── Remove legacy skill_level column from users ──────────────────
-    if await has_column("users", "skill_level"):
-        r = await conn.execute(text("SELECT sqlite_version()"))
-        version = r.scalar_one_or_none() or ""
-        # SQLite >= 3.35 supports DROP COLUMN IF EXISTS
-        if _parse_sqlite_version(version) >= (3, 35, 0):
-            await conn.execute(
-                text("ALTER TABLE users DROP COLUMN IF EXISTS skill_level")
-            )
-        else:
-            # Recreate table without skill_level (same pattern as email removal)
-            await conn.execute(text("DROP TABLE IF EXISTS users_new"))
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE users_new (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        username VARCHAR UNIQUE,
-                        phone VARCHAR UNIQUE,
-                        full_name VARCHAR,
-                        profile_pic_original VARCHAR,
-                        profile_pic VARCHAR,
-                        avatar_crop_pixels TEXT,
-                        self_assessed_skill INTEGER,
-                        calculated_skill FLOAT,
-                        primary_specialty VARCHAR,
-                        secondary_specialty VARCHAR,
-                        is_admin INTEGER DEFAULT 0,
-                        pocket_id_sub VARCHAR UNIQUE
-                    )
-                    """
-                )
-            )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO users_new (
-                        id, username, phone, full_name, profile_pic_original,
-                        profile_pic, avatar_crop_pixels,
-                        self_assessed_skill, calculated_skill,
-                        primary_specialty, secondary_specialty, is_admin, pocket_id_sub
-                    )
-                    SELECT
-                        id, username, phone, full_name, profile_pic_original,
-                        profile_pic, avatar_crop_pixels,
-                        self_assessed_skill, calculated_skill,
-                        primary_specialty, secondary_specialty, is_admin, pocket_id_sub
-                    FROM users
-                    """
-                )
-            )
-            await conn.execute(text("DROP TABLE users"))
-            await conn.execute(text("ALTER TABLE users_new RENAME TO users"))
-            await conn.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)"
-                )
-            )
-            await conn.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"
-                )
-            )
-            await conn.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_pocket_id_sub ON users (pocket_id_sub)"
-                )
-            )
-
-    # ── Cache SSO display name and groups from Pocket ID ─────────────
-    if not await has_column("users", "sso_display_name"):
-        await conn.execute(
-            text("ALTER TABLE users ADD COLUMN sso_display_name VARCHAR")
-        )
-    if not await has_column("users", "sso_preferred_username"):
-        await conn.execute(
-            text("ALTER TABLE users ADD COLUMN sso_preferred_username VARCHAR")
-        )
-    if not await has_column("users", "sso_groups"):
-        await conn.execute(text("ALTER TABLE users ADD COLUMN sso_groups TEXT"))
-    if not await has_column("users", "sso_synced_at"):
-        await conn.execute(text("ALTER TABLE users ADD COLUMN sso_synced_at TIMESTAMP"))
-
-    # ── Remove local avatar columns (avatars now served by Pocket ID) ──
-    for col in ("profile_pic", "profile_pic_original", "avatar_crop_pixels"):
-        if await has_column("users", col):
-            r = await conn.execute(text("SELECT sqlite_version()"))
-            version = r.scalar_one_or_none() or ""
-            if _parse_sqlite_version(version) >= (3, 35, 0):
-                await conn.execute(text(f"ALTER TABLE users DROP COLUMN {col}"))
-            else:
-                # SQLite < 3.35 can't DROP COLUMN - leave stale columns
-                logger.warning(
-                    "Cannot drop column '%s' from users (SQLite < 3.35)", col
-                )
-
-    # ── Replace username with pocket_id_sub as primary identity ──
-    # Remove: username, full_name, phone (if still present)
-    # Make pocket_id_sub NOT NULL, backfill legacy users
-    if await has_column("users", "username") or await has_column("users", "full_name"):
-        # Backfill null pocket_id_sub with legacy identifier
-        await conn.execute(
-            text(
-                """UPDATE users SET pocket_id_sub = 'legacy-' || id
-                   WHERE pocket_id_sub IS NULL OR pocket_id_sub = ''"""
-            )
-        )
-
-        r = await conn.execute(text("SELECT sqlite_version()"))
-        version = r.scalar_one_or_none() or ""
-        if _parse_sqlite_version(version) >= (3, 35, 0):
-            # SQLite >= 3.35: can DROP columns
-            # Drop indexes that reference columns we're about to remove
-            await conn.execute(text("DROP INDEX IF EXISTS ix_users_username"))
-            await conn.execute(text("DROP INDEX IF EXISTS ix_users_phone"))
-            for col in ("username", "full_name", "phone"):
-                if await has_column("users", col):
-                    await conn.execute(text(f"ALTER TABLE users DROP COLUMN {col}"))
-            # NOTE: SQLite doesn't support ALTER COLUMN SET NOT NULL (even 3.35+).
-            # pocket_id_sub is already UNIQUE and backfilled above.
-        else:
-            # SQLite < 3.35: recreate table
-            await conn.execute(text("DROP TABLE IF EXISTS users_new"))
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE users_new (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        pocket_id_sub VARCHAR UNIQUE,
-                        sso_display_name VARCHAR,
-                        sso_groups TEXT,
-                        self_assessed_skill INTEGER,
-                        calculated_skill FLOAT,
-                        primary_specialty VARCHAR,
-                        secondary_specialty VARCHAR,
-                        is_admin INTEGER DEFAULT 0
-                    )
-                    """
-                )
-            )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO users_new (
-                        id, pocket_id_sub, sso_display_name, sso_groups,
-                        self_assessed_skill, calculated_skill,
-                        primary_specialty, secondary_specialty, is_admin
-                    )
-                    SELECT
-                        id,
-                        COALESCE(NULLIF(pocket_id_sub, ''), 'legacy-' || id),
-                        sso_display_name,
-                        sso_groups,
-                        self_assessed_skill,
-                        calculated_skill,
-                        primary_specialty,
-                        secondary_specialty,
-                        is_admin
-                    FROM users
-                    WHERE COALESCE(NULLIF(pocket_id_sub, ''), 'legacy-' || id) IS NOT NULL
-                    """
-                )
-            )
-            await conn.execute(text("DROP TABLE users"))
-            await conn.execute(text("ALTER TABLE users_new RENAME TO users"))
-            await conn.execute(
-                text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_pocket_id_sub "
-                    "ON users (pocket_id_sub)"
-                )
-            )
-
     if not await has_column("users", "historical_roster_name"):
         await conn.exec_driver_sql(
             "ALTER TABLE users ADD COLUMN historical_roster_name VARCHAR"
@@ -508,24 +259,6 @@ async def run_sqlite_migrations(conn: AsyncConnection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_historical_roster_name "
         "ON users (historical_roster_name)"
     )
-
-    # ── Add pocket_id_user_id to invite_tokens ──
-    if await has_table("invite_tokens") and not await has_column(
-        "invite_tokens", "pocket_id_user_id"
-    ):
-        await conn.execute(
-            text("ALTER TABLE invite_tokens ADD COLUMN pocket_id_user_id VARCHAR")
-        )
-
-    # ── Add user_id FK to invite_tokens (for inviting existing users) ──
-    if await has_table("invite_tokens") and not await has_column(
-        "invite_tokens", "user_id"
-    ):
-        await conn.execute(
-            text(
-                "ALTER TABLE invite_tokens ADD COLUMN user_id INTEGER REFERENCES users(id)"
-            )
-        )
 
     # ── Live match management ──
     if not await has_column("game_templates", "match_duration_minutes"):

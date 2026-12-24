@@ -1,5 +1,4 @@
 import { apiFetch, parseApiError } from "../api/client";
-import { roomStorageKey } from "../utils/demoRoom";
 
 interface CeremonyOptions {
   challenge_id: string;
@@ -25,13 +24,10 @@ export interface AuthSession {
   current: boolean;
 }
 
-async function request<T>(path: string, method: string, body?: unknown, publicRequest = false, migration = false): Promise<T> {
-  const idToken = migration ? localStorage.getItem(roomStorageKey("miootz_id_token")) : null;
-  if (migration && !idToken) throw new Error("Please sign in again to set up your passkey.");
+async function request<T>(path: string, method: string, body?: unknown, publicRequest = false): Promise<T> {
   const response = await apiFetch(path, {
     method,
     skipAuth: publicRequest,
-    ...(idToken ? { headers: { Authorization: `Bearer ${idToken}` } } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(await parseApiError(response));
@@ -166,10 +162,10 @@ async function ceremony({ publicKey, auth_origin }: CeremonyOptions, register: b
   }
 }
 
-export async function registerPasskey(token?: string, displayName?: string, migration = false): Promise<void> {
+export async function registerPasskey(token?: string, displayName?: string): Promise<void> {
   await prepareWebAuthn();
   const options = await request<CeremonyOptions>(
-    "/auth/register/options", "POST", token ? { token } : {}, Boolean(token), migration,
+    "/auth/register/options", "POST", token ? { token } : {}, Boolean(token),
   );
   try {
     const credential = await ceremony(options, true);
@@ -178,7 +174,7 @@ export async function registerPasskey(token?: string, displayName?: string, migr
       credential,
       ...(token ? { token } : {}),
       ...(displayName ? { display_name: displayName } : {}),
-    }, Boolean(token), migration);
+    }, Boolean(token));
   } catch (error) {
     throw passkeyError(error);
   }
@@ -230,10 +226,6 @@ export function removeSession(id: number): Promise<void> {
 
 export function nativeLogout(pushEndpoint?: string): Promise<void> {
   return request("/auth/logout", "POST", pushEndpoint ? { push_endpoint: pushEndpoint } : {});
-}
-
-export function getMigrationNonce(): Promise<{ nonce: string }> {
-  return request("/auth/migration/nonce", "POST", {}, true);
 }
 
 export function createRecoveryLink(userId: number): Promise<{ token: string; invite_link: string; expires_at: string }> {

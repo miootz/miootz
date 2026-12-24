@@ -4,26 +4,24 @@ import { apiBase, apiFetch, parseApiError } from "./client";
  * Same-origin URL for meetup roster/detail SSE (join, leave, admin moves,
  * team reshuffle).
  *
- * EventSource cannot set Authorization headers, so the access token travels
+ * Demo EventSource cannot set Authorization headers, so its access token travels
  * as `?access_token=` — the backend accepts query tokens ONLY on the SSE
  * paths (`/data/events`, `/chat/events`). Trade-off: the token can appear
- * in proxy/server access logs; acceptable on this LAN deployment, revisit if
- * the app becomes internet-facing (then switch to fetch-streaming or
- * short-lived SSE tickets).
+ * in proxy/server access logs. Production uses session cookies.
  */
 export function meetupDataEventsUrl(
   meetupId: number,
   accessToken: string | undefined,
 ): string {
   const base = `${apiBase()}/meetups/${meetupId}/data/events`;
-  return accessToken
+  return import.meta.env.VITE_DEMO === '1' && accessToken
     ? `${base}?access_token=${encodeURIComponent(accessToken)}`
     : base;
 }
 
 export function meetupListEventsUrl(accessToken: string | undefined): string {
   const base = `${apiBase()}/meetups/data/events`;
-  return accessToken ? `${base}?access_token=${encodeURIComponent(accessToken)}` : base;
+  return import.meta.env.VITE_DEMO === '1' && accessToken ? `${base}?access_token=${encodeURIComponent(accessToken)}` : base;
 }
 
 export function meetupChatEventsUrl(
@@ -31,7 +29,7 @@ export function meetupChatEventsUrl(
   accessToken: string | undefined,
 ): string {
   const base = `${apiBase()}/meetups/${meetupId}/chat/events`;
-  return accessToken
+  return import.meta.env.VITE_DEMO === '1' && accessToken
     ? `${base}?access_token=${encodeURIComponent(accessToken)}`
     : base;
 }

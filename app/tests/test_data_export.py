@@ -15,7 +15,6 @@ from app.core.database import Base, async_session, engine
 from app.models.chat import ChatMessage, ChatReceipt
 from app.models.job_queue import JobQueue
 from app.models.guest_plus_one import GuestPlusOne
-from app.models.invite import InviteToken
 from app.models.match import MatchPenalty, MatchSubstitution, MeetupMatch
 from app.models.match_editor_lease import MatchEditorLease
 from app.models.match_goal import MatchGoal
@@ -35,18 +34,17 @@ async def setup_db():
     async with async_session() as db:
         db.add_all(
             [
-                User(id=101, pocket_id_sub="admin-uuid", is_admin=True),
+                User(id=101, username="admin-uuid", is_admin=True),
                 User(
                     id=102,
-                    sso_display_name="=SUM(1,2)",
-                    sso_groups=["members"],
+                    name="=SUM(1,2)",
                     calculated_skill=4.5,
                 ),
-                User(id=103, sso_display_name="  \t@formula"),
-                User(id=104, sso_display_name="'=literal", sso_groups=-1),
-                User(id=105, sso_display_name="+formula"),
-                User(id=106, sso_display_name="-formula"),
-                User(id=107, sso_display_name="\r\ntext"),
+                User(id=103, name="  \t@formula"),
+                User(id=104, name="'=literal"),
+                User(id=105, name="+formula"),
+                User(id=106, name="-formula"),
+                User(id=107, name="\r\ntext"),
             ]
         )
         await db.flush()
@@ -100,11 +98,6 @@ async def setup_db():
                     new_team_a_users="[103]",
                     new_team_b_users="[102]",
                     recorded_by=101,
-                ),
-                InviteToken(
-                    token="secret-invite-xyz",
-                    expires_at=datetime(2027, 1, 1),
-                    user_id=102,
                 ),
                 GuestPlusOne(
                     id=601,
@@ -200,14 +193,12 @@ async def test_export_preserves_dataset_and_omits_capabilities():
         assert [int(row["id"]) for row in _rows(archive, "users.csv")] == sorted(
             map(int, users)
         )
-        assert users["102"]["sso_display_name"] == "'=SUM(1,2)"
-        assert users["103"]["sso_display_name"] == "'  \t@formula"
-        assert users["104"]["sso_display_name"] == "''=literal"
-        assert users["105"]["sso_display_name"] == "'+formula"
-        assert users["106"]["sso_display_name"] == "'-formula"
-        assert users["107"]["sso_display_name"] == "'\r\ntext"
-        assert json.loads(users["102"]["sso_groups"]) == ["members"]
-        assert json.loads(users["104"]["sso_groups"]) == -1
+        assert users["102"]["name"] == "'=SUM(1,2)"
+        assert users["103"]["name"] == "'  \t@formula"
+        assert users["104"]["name"] == "''=literal"
+        assert users["105"]["name"] == "'+formula"
+        assert users["106"]["name"] == "'-formula"
+        assert users["107"]["name"] == "'\r\ntext"
         assert "calculated_skill" not in users["102"]
 
         meetup = _rows(archive, "meetups.csv")[0]
@@ -246,7 +237,6 @@ async def test_export_preserves_dataset_and_omits_capabilities():
             for key in table.foreign_keys
         }
         for table, omitted in {
-            "invite_tokens": {"token"},
             "guest_plus_ones": {"claim_token"},
             "web_push_subscriptions": {"endpoint", "p256dh", "auth"},
             "match_editor_lease": {"release_token"},
@@ -258,7 +248,6 @@ async def test_export_preserves_dataset_and_omits_capabilities():
         contents = b"\n".join(archive.read(name) for name in archive.namelist())
         assert b"chat_notification" not in contents
         for secret in (
-            b"secret-invite-xyz",
             b"secret-claim-xyz",
             b"secret-endpoint-xyz",
             b"secret-p256dh-xyz",
@@ -277,7 +266,7 @@ async def test_export_reads_one_snapshot_during_concurrent_write(monkeypatch):
         await write_table(archive, connection, table)
         if table.name == "attendance":
             async with async_session() as db:
-                db.add(User(id=999, sso_display_name="Inserted during export"))
+                db.add(User(id=999, name="Inserted during export"))
                 await db.commit()
 
     monkeypatch.setattr(data_export, "_write_table", write_then_insert)

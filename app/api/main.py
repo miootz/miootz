@@ -1,7 +1,6 @@
-import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import Response, Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
@@ -65,23 +64,13 @@ async def lifespan(app: FastAPI):
             await refresh_player_skills(db)
             await db.flush()
 
-    if settings.AUTH_MODE == "transition":
-        from app.services.pocket_id_jwt import assert_oidc_config
-
-        assert_oidc_config()
-        if not (
-            settings.POCKET_ID_INTERNAL_URL
-            and (settings.POCKET_ID_STATIC_API_KEY or settings.POCKET_ID_API_KEY)
-        ):
-            raise RuntimeError("Transition requires the Pocket ID directory API")
-
     start_scheduler()
     await sync_game_template_jobs_from_db()
     yield
     shutdown_scheduler()
 
 
-app = FastAPI(title=settings.PROJECT_NAME, version="2.0.3", lifespan=lifespan)
+app = FastAPI(title=settings.PROJECT_NAME, version="2.1.0", lifespan=lifespan)
 
 # Rate limiting (slowapi, in-memory per-process store; single uvicorn worker).
 app.state.limiter = limiter
@@ -151,24 +140,6 @@ async def auth_config():
     )
 
 
-@app.post("/auth/migration/nonce")
-@limiter.limit("10 per minute")
-async def migration_nonce(request: Request, response: Response):
-    if settings.AUTH_MODE != "transition":
-        raise HTTPException(404)
-    nonce = secrets.token_urlsafe(32)
-    response.set_cookie(
-        "miootz_migration",
-        nonce,
-        max_age=300,
-        httponly=True,
-        secure=relying_party()[1].startswith("https://"),
-        samesite="lax",
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return {"nonce": nonce}
-
-
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
@@ -185,8 +156,8 @@ async def get_me(request: Request, db: AsyncSession = Depends(get_db)):
         "user": {
             "has_passkey": user.has_passkey,
             "id": user.id,
-            "pocket_id_sub": user.pocket_id_sub,
-            "display_name": getattr(request.state, "sso_display_name", None),
+            "is_guest": user.is_guest,
+            "display_name": user.display_name,
             "avatar_url": user.avatar_url,
             "calculated_skill": selected_rating(user, rating_settings.computed_scores),
             "primary_specialty": user.primary_specialty,

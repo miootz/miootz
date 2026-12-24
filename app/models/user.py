@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, LargeBinary, Integer, JSON, String
+from sqlalchemy import DateTime, Float, ForeignKey, LargeBinary, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -25,20 +25,10 @@ class User(Base):
     def has_passkey(self) -> bool:
         return bool(self.webauthn_user_handle)
 
-    #: Legacy Pocket ID identity retained for migration.
-    #: Nullable for unclaimed plus-one guest placeholders.
-    pocket_id_sub: Mapped[str | None] = mapped_column(
-        String, unique=True, nullable=True, index=True
-    )
-    #: Local display name. Keep the v1 column to preserve existing profiles.
-    sso_display_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    #: Cached preferredUsername/username from Pocket ID (synced on JIT + background refresh)
-    sso_preferred_username: Mapped[str | None] = mapped_column(String, nullable=True)
-    #: Cached group names from Pocket ID, e.g. ["admins", "members"] (synced on auth)
-    sso_groups: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    #: When SSO data was last refreshed from Pocket ID (throttles background sync)
-    sso_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    #: Stable identity for workbook imports, even when Pocket ID changes the username.
+    name: Mapped[str | None] = mapped_column(String)
+    username: Mapped[str | None] = mapped_column(String)
+    is_guest: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # Keep workbook identity stable when a player changes their name.
     historical_roster_name: Mapped[str | None] = mapped_column(
         String, unique=True, nullable=True, index=True
     )
@@ -62,22 +52,11 @@ class User(Base):
     def avatar_url(self) -> str | None:
         if self.avatar_version:
             return f"/api/users/{self.id}/avatar?v={self.avatar_version}"
-        if self.avatar_version == "" or self.has_passkey:
-            return None
-        from app.services.avatar_url import get_avatar_url
-
-        return get_avatar_url(self.pocket_id_sub)
+        return None
 
     @property
     def display_name(self) -> str:
-        """Display name: sso_display_name > sso_preferred_username > sub prefix > id."""
-        if self.sso_display_name:
-            return self.sso_display_name
-        if self.sso_preferred_username:
-            return self.sso_preferred_username
-        if self.pocket_id_sub:
-            return self.pocket_id_sub[:8]
-        return f"user-{self.id}"
+        return self.name or self.username or f"user-{self.id}"
 
     game_template_subscriptions: Mapped[list[GameTemplateSubscription]] = relationship(
         "GameTemplateSubscription",

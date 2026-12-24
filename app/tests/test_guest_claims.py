@@ -33,10 +33,10 @@ async def claim_data():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-        host = User(pocket_id_sub="host")
-        guest = User(pocket_id_sub="placeholder")
+        host = User(username="host")
+        guest = User(username="placeholder")
         member = User(
-            pocket_id_sub="member", sso_display_name="Mara"
+            username="member", name="Mara"
         )
         meetup = Meetup(
             start_time=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=1),
@@ -134,8 +134,8 @@ async def test_claim_transfers_place_and_results_without_replacing_identity(
     result = await claim(d)
     assert result["user_id"] == d.member.id
     assert result["display_name"] == "Mara"
-    assert d.member.pocket_id_sub == "member"
-    assert d.guest.pocket_id_sub == "placeholder"
+    assert d.member.username == "member"
+    assert d.guest.username == "placeholder"
     # The vote transfers, but a single reviewer is below the minimum.
     assert d.member.seed_skill == 3.0
     assert d.member.calculated_skill == 3.0

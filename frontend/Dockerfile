@@ -8,7 +8,6 @@ RUN npm ci
 COPY . .
 
 # Same-origin /api on app host (Traefik); default base in app code is /api
-ARG VITE_POCKET_ID_ISSUER
 ARG VITE_DEMO
 ARG VITE_DEMO_ROOMS
 RUN npm run build && \

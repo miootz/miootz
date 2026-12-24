@@ -27,12 +27,12 @@ async def setup_db():
         await conn.run_sync(Base.metadata.create_all)
     async with AsyncSession(engine) as db:
         db.add_all([
-            User(id=1, pocket_id_sub="admin-uuid", sso_display_name="Admin", is_admin=True),
-            User(id=2, pocket_id_sub="p1-uuid", sso_display_name="P1"),
-            User(id=3, pocket_id_sub="p2-uuid", sso_display_name="P2"),
-            User(id=4, pocket_id_sub="p3-uuid", sso_display_name="P3"),
-            User(id=5, pocket_id_sub="p4-uuid", sso_display_name="P4"),
-            User(id=6, pocket_id_sub="p5-uuid", sso_display_name="P5"),
+            User(id=1, username="admin-uuid", name="Admin", is_admin=True),
+            User(id=2, username="p1-uuid", name="P1"),
+            User(id=3, username="p2-uuid", name="P2"),
+            User(id=4, username="p3-uuid", name="P3"),
+            User(id=5, username="p4-uuid", name="P4"),
+            User(id=6, username="p5-uuid", name="P5"),
             Meetup(id=1, start_time=datetime(2026, 1, 1), location="Pitch"),
             Meetup(id=2, start_time=datetime(2026, 1, 2), location="Pitch"),
         ])

@@ -15,12 +15,11 @@ const { fetchPushSubscriptions, subscribeToWebPush, deletePushSubscription, getR
 
 vi.mock("../auth/useAuth", () => ({
   useAuth: () => ({
-    me: { user: { id: 1, display_name: "Alex", pocket_id_sub: "alex" } },
+    me: { user: { id: 1, display_name: "Alex", is_guest: false } },
     logout: vi.fn(),
     savePosition: vi.fn(),
   }),
 }));
-vi.mock("../auth/pocketIdOidc", () => ({ getPocketIdUrl: () => "https://auth.example.test" }));
 vi.mock("../context/ToastContext", () => ({ useToast: () => ({ showToast }) }));
 vi.mock("../api/meApi", () => ({
   fetchNotificationPreferences: vi.fn().mockResolvedValue({ items: [] }),

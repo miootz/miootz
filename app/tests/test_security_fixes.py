@@ -5,7 +5,6 @@
 - attending (present) members get match CRUD, not just admins
 - push subscriptions: ownership + endpoint host allowlist
 - report-score: players may only score confirmed attendees
-- Pocket ID iss/aud config fails fast at startup
 """
 
 from datetime import datetime, timedelta, UTC
@@ -24,7 +23,6 @@ from app.models.match import MeetupMatch
 from app.models.meetup import Attendance, Meetup
 from app.models.user import User
 from app.models.web_push_subscription import WebPushSubscription
-from app.services.pocket_id_jwt import assert_oidc_config
 from app.services import web_push
 
 
@@ -47,7 +45,7 @@ async def client() -> AsyncClient:
 async def seed_user(token: str, admin: bool = False) -> int:
     """DB user pre-linked to a conftest token (JIT would do the same)."""
     async with AsyncSession(engine) as db:
-        u = User(pocket_id_sub=f"{token}-uuid")
+        u = User(username=f"{token}-uuid")
         u.is_admin = admin
         db.add(u)
         await db.flush()
@@ -269,24 +267,6 @@ async def test_report_score_requires_attendee():
             headers=hdr("p1"),
         )
         assert r.status_code == 200, r.text
-
-
-# ── Pocket ID config fail-fast ──────────────────────────────────────
-
-
-def test_oidc_config_fail_fast(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(settings, "POCKET_ID_INTERNAL_URL", "http://pocket-id:1411")
-    monkeypatch.setattr(settings, "POCKET_ID_OIDC_ISSUER", "")
-    monkeypatch.setattr(settings, "POCKET_ID_OIDC_CLIENT_ID", "miootz-app")
-    with pytest.raises(RuntimeError, match="POCKET_ID_OIDC_ISSUER"):
-        assert_oidc_config()
-
-    monkeypatch.setattr(settings, "POCKET_ID_OIDC_ISSUER", "https://auth.example.com")
-    assert assert_oidc_config() is None
-
-    monkeypatch.setattr(settings, "POCKET_ID_INTERNAL_URL", "")
-    monkeypatch.setattr(settings, "POCKET_ID_OIDC_ISSUER", "")
-    assert assert_oidc_config() is None  # no Pocket ID at all (demo)
 
 
 def utc_naive() -> datetime:

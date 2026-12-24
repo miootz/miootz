@@ -33,7 +33,6 @@ function displayNameOf(user: AdminUserRow): string {
 	return (
 		user.display_name ||
 		user.username ||
-		user.pocket_id_sub?.slice(0, 8) ||
 		`user-${user.id}`
 	);
 }

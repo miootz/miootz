@@ -11,10 +11,8 @@ class UserMe(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    pocket_id_sub: str | None
-    #: Display name from Pocket ID (sso_display_name)
+    is_guest: bool
     display_name: str | None = None
-    #: Pocket ID avatar URL (computed from pocket_id_sub)
     avatar_url: str | None = None
     calculated_skill: float | None = None
     primary_specialty: SPECIALTY_OPTIONS | None = None

@@ -16,7 +16,7 @@ it("renders the image when a url is provided", () => {
   );
 });
 
-it("falls back to initials when the image fails to load (Pocket ID 404)", () => {
+it("falls back to initials when the image fails to load (image 404)", () => {
   const { container } = render(
     <Avatar
       url="https://auth.example/api/users/gone/profile-picture.png"

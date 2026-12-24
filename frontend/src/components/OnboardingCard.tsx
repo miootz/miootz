@@ -1,6 +1,6 @@
+import { roomStorageKey } from "../utils/demoRoom";
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, X } from "lucide-react";
-import { roomStorageKey } from "../utils/demoRoom";
 import { fetchRatingSettings, type PeerRatingMode } from "../api/ratingSettingsApi";
 
 export const SKILL_SCALE_BLURB = "1 = brand new · 5 = very experienced";

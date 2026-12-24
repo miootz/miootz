@@ -28,13 +28,13 @@ async def setup_db():
         db.add_all(
             [
                 User(
-                    pocket_id_sub="admin-uuid", sso_display_name="Admin", is_admin=True
+                    username="admin-uuid", name="Admin", is_admin=True
                 ),
-                User(pocket_id_sub="user-uuid", sso_display_name="User"),
-                User(pocket_id_sub="p1-uuid", sso_display_name="Player one"),
-                User(pocket_id_sub="p2-uuid", sso_display_name="Player two"),
-                User(pocket_id_sub="p3-uuid", sso_display_name="Player three"),
-                User(pocket_id_sub="p4-uuid", sso_display_name="Player four"),
+                User(username="user-uuid", name="User"),
+                User(username="p1-uuid", name="Player one"),
+                User(username="p2-uuid", name="Player two"),
+                User(username="p3-uuid", name="Player three"),
+                User(username="p4-uuid", name="Player four"),
             ]
         )
         db.add(
@@ -51,7 +51,7 @@ async def setup_db():
 @pytest.mark.asyncio
 async def test_admin_adds_attendance_and_rejects_existing_records():
     async with AsyncSession(engine) as db:
-        users = {u.pocket_id_sub: u.id for u in (await db.scalars(select(User))).all()}
+        users = {u.username: u.id for u in (await db.scalars(select(User))).all()}
         meetup_id = await db.scalar(select(Meetup.id))
         db.add_all(
             [
@@ -122,7 +122,7 @@ async def test_admin_adds_attendance_and_rejects_existing_records():
 async def test_member_join_and_admin_add_cannot_duplicate_attendance():
     async with AsyncSession(engine) as db:
         user_id = await db.scalar(
-            select(User.id).where(User.pocket_id_sub == "user-uuid")
+            select(User.id).where(User.username == "user-uuid")
         )
         meetup_id = await db.scalar(select(Meetup.id))
 
@@ -158,7 +158,7 @@ async def test_member_join_and_admin_add_cannot_duplicate_attendance():
 @pytest.mark.asyncio
 async def test_admin_cancels_or_removes_an_attendance_entry():
     async with AsyncSession(engine) as db:
-        users = {u.pocket_id_sub: u.id for u in await db.scalars(select(User))}
+        users = {u.username: u.id for u in await db.scalars(select(User))}
         meetup = await db.scalar(select(Meetup))
         meetup.max_players = 1
         meetup_id = meetup.id
@@ -203,7 +203,7 @@ async def test_admin_cancels_or_removes_an_attendance_entry():
 async def test_remove_historical_attendance_preserves_other_players_and_results():
     now = datetime.now(UTC).replace(tzinfo=None)
     async with AsyncSession(engine) as db:
-        users = {u.pocket_id_sub: u for u in await db.scalars(select(User))}
+        users = {u.username: u for u in await db.scalars(select(User))}
         removed, teammate, opponent, fourth = (users[f"p{i}-uuid"] for i in range(1, 5))
         removed_id, teammate_id, opponent_id, fourth_id = (u.id for u in (removed, teammate, opponent, fourth))
         teammate.seed_skill = 3
@@ -341,7 +341,7 @@ async def test_remove_attendance_requires_admin_and_past_meetup(attendance_statu
     async with AsyncSession(engine) as db:
         meetup = await db.scalar(select(Meetup))
         meetup_id = meetup.id
-        user_id = await db.scalar(select(User.id).where(User.pocket_id_sub == "p1-uuid"))
+        user_id = await db.scalar(select(User.id).where(User.username == "p1-uuid"))
         db.add(Attendance(meetup_id=meetup_id, user_id=user_id, status=attendance_status))
         await db.commit()
 
@@ -368,7 +368,7 @@ async def test_historical_removal_rolls_back_if_skill_refresh_fails(monkeypatch)
         meetup = await db.scalar(select(Meetup))
         meetup.start_time = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=5)
         meetup_id = meetup.id
-        user_id = await db.scalar(select(User.id).where(User.pocket_id_sub == "p1-uuid"))
+        user_id = await db.scalar(select(User.id).where(User.username == "p1-uuid"))
         meetup.manual_teams_json = json.dumps([[user_id]])
         db.add(Attendance(meetup_id=meetup_id, user_id=user_id, status="confirmed"))
         db.add(MatchScore(meetup_id=meetup_id, player_id=user_id, score=1, type="goals"))
@@ -399,7 +399,7 @@ async def test_concurrent_historical_removals_keep_lineups_and_offsets_consisten
         meetup = await db.scalar(select(Meetup))
         meetup.start_time = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=5)
         meetup_id = meetup.id
-        user_ids = list(await db.scalars(select(User.id).where(User.pocket_id_sub.in_(["p1-uuid", "p2-uuid"]))))
+        user_ids = list(await db.scalars(select(User.id).where(User.username.in_(["p1-uuid", "p2-uuid"]))))
         meetup.manual_teams_json = json.dumps([user_ids, []])
         match = MeetupMatch(
             meetup_id=meetup_id, match_number=1, team_a_users=json.dumps(user_ids),
@@ -439,7 +439,7 @@ async def test_concurrent_historical_removals_keep_lineups_and_offsets_consisten
 @pytest.mark.parametrize("match_status", [None, "pending", "active"])
 async def test_remove_promotes_and_balances_pace_before_first_match(match_status):
     async with AsyncSession(engine) as db:
-        players = {u.pocket_id_sub: u for u in await db.scalars(select(User))}
+        players = {u.username: u for u in await db.scalars(select(User))}
         fast, removed, other_a, other_b, waiting = (
             players[name] for name in ("p1-uuid", "p2-uuid", "p3-uuid", "p4-uuid", "user-uuid")
         )
@@ -499,7 +499,7 @@ async def test_remove_promotes_and_balances_pace_before_first_match(match_status
 @pytest.mark.parametrize("action", ["add", "confirm", "remove", "cancel", "waitlist", "waitlisted_add"])
 async def test_confirmed_roster_changes_invalidate_prematch_draft(action):
     async with AsyncSession(engine) as db:
-        ids = {user.pocket_id_sub: user.id for user in await db.scalars(select(User))}
+        ids = {user.username: user.id for user in await db.scalars(select(User))}
         meetup = await db.scalar(select(Meetup))
         meetup_id = meetup.id
         meetup.max_players = 2 if action == "waitlisted_add" else 3

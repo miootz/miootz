@@ -1,7 +1,7 @@
 # ISOLATED DEMO STACK (docs/DEMO.md). Two rooms (squad + matchday), the same
 # two-step landing page as the local overlay: a room picker at /api/demo, then
 # a room-specific account chooser. Each room has a fresh temporary database and
-# random local tokens; no Pocket ID.
+# random local tokens.
 #
 #   docker compose --env-file .env.dev -f docker-compose.demo.yml up -d --build
 #

@@ -199,7 +199,7 @@ async def get_rating_context(
             Attendance.status == "confirmed",
             Attendance.user_id != current_user.id,
         )
-        .order_by(User.sso_display_name.asc())
+        .order_by(User.name.asc())
     )
     rows = result.all()
 

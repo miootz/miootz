@@ -321,7 +321,6 @@ export function AdminPlayerDetailPage() {
 	const displayName =
 		user.display_name ||
 		user.username ||
-		user.pocket_id_sub?.slice(0, 8) ||
 		`user-${user.id}`;
 	const handle = user.username ? `@${user.username}` : "";
 	const stats = data.stats;
@@ -617,9 +616,9 @@ export function AdminPlayerDetailPage() {
 						<XCircle className="h-4 w-4 text-ink-faint" aria-hidden /> No Miootz passkey yet
 					</p>
 				)}
-				{user.is_admin || user.pocket_id_sub?.startsWith("guest.") ? (
+				{user.is_admin || user.is_guest ? (
 					<p className="text-sm text-ink-dim">{user.is_admin ? "Admin recovery is managed on the server." : "Guest accounts use the guest claim link."}</p>
-				) : user.has_passkey || user.has_pocket_id ? (
+				) : user.has_passkey ? (
 					<button type="button" disabled={inviting} onClick={() => void generateRecovery()} className="inline-flex min-h-11 items-center gap-2 border border-line px-4 py-2.5 text-sm font-medium text-ink hover:bg-raised disabled:opacity-50">
 						<Mail className="h-4 w-4" aria-hidden /> Create recovery link
 					</button>

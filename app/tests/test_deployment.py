@@ -2,54 +2,14 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
-import textwrap
 
 import pytest
 
-from scripts import bootstrap_pocket_id
-
-
-def test_documented_snapshot_preserves_uncheckpointed_pocket_id_wal(tmp_path):
-    root = Path(__file__).resolve().parents[2]
-    target = tmp_path / "miootz.db"
-    source = tmp_path / "pocket-id.db"
-    snapshot = tmp_path / "snapshot" / "pocket-id.db"
-    snapshot.parent.mkdir()
-    create_wal = """
-import os, sqlite3, sys
-connection = sqlite3.connect(sys.argv[1])
-connection.execute('PRAGMA journal_mode=WAL')
-connection.execute('CREATE TABLE records (value TEXT)')
-connection.execute('INSERT INTO records VALUES (?)', (sys.argv[2],))
-connection.commit()
-os._exit(0)
-"""
-    for path, value in ((target, "target"), (source, "from-wal")):
-        subprocess.run([sys.executable, "-c", create_wal, str(path), value], check=True)
-        assert Path(f"{path}-wal").stat().st_size > 0
-
-    docs = (root / "docs/DEPLOYMENT.md").read_text()
-    start = '   python3 - "$MIOOTZ_DB" "$POCKET_ID_LIVE_DB" "$MIGRATION_SNAPSHOT_DIR/pocket-id.db" <<\'PY\'\n'
-    example = textwrap.dedent(docs.split(start, 1)[1].split("   PY\n", 1)[0])
-    result = subprocess.run(
-        [sys.executable, "-", str(target), str(source), str(snapshot)],
-        input=example, capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stderr
-    with sqlite3.connect(snapshot) as database:
-        assert database.execute("SELECT value FROM records").fetchone() == ("from-wal",)
-    target_wal = Path(f"{target}-wal")
-    assert not target_wal.exists() or target_wal.stat().st_size == 0
-
-
 @pytest.mark.parametrize("is_dev", [False, True])
-@pytest.mark.parametrize(("auth_mode", "separate_host"), [
-    ("native", False), ("native", True), ("transition", False),
-])
-def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, auth_mode, separate_host):
+@pytest.mark.parametrize("separate_host", [False, True])
+def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, separate_host):
     if not shutil.which("docker"):
         pytest.skip("Docker Compose is not installed")
     probe = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
@@ -64,8 +24,7 @@ def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, au
     values = {
         "APP_DOMAIN": "app.example.test",
         "API_DOMAIN": "api.example.test",
-        "AUTH_DOMAIN": "auth.example.test",
-        "AUTH_MODE": auth_mode,
+        "AUTH_MODE": "native",
         "ACME_EMAIL": "test@example.test",
         "PUBLIC_APP_URL": "https://app.example.test" + (":8443" if is_dev else ""),
     }
@@ -76,8 +35,6 @@ def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, au
     for key in (*values, "WEBAUTHN_RP_ID", "WEBAUTHN_AUTH_ORIGIN", "COMPOSE_FILE", "COMPOSE_PROFILES"):
         env.pop(key, None)
     command = ["docker", "compose", "--env-file", env_name, "-f", compose_name]
-    if auth_mode == "transition":
-        command.extend(["--profile", "transition"])
     result = subprocess.run(command + ["config", "--format", "json"], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
@@ -95,49 +52,7 @@ def test_compose_routes_only_passkey_paths_on_optional_host(tmp_path, is_dev, au
     assert labels["traefik.http.routers.webauthn.tls"] == "true"
     assert labels.get("traefik.http.routers.webauthn.tls.certresolver") == (None if is_dev else "letsencrypt")
     assert "traefik.http.routers.webauthn.middlewares" not in labels
-    if auth_mode == "transition":
-        assert services["pocket-id"]["labels"]["traefik.http.routers.pocketid.rule"] == "Host(`auth.example.test`)"
-
-
-@pytest.mark.parametrize(
-    ("is_dev", "expected"),
-    [
-        (False, ["https://app.example.test/auth/callback"]),
-        (True, ["http://localhost:5173/auth/callback", "https://app.example.test:8443/auth/callback"]),
-    ],
-)
-def test_bootstrap_uses_configured_callback(monkeypatch, is_dev, expected):
-    monkeypatch.setenv("APP_DOMAIN", "app.example.test")
-    monkeypatch.setattr(bootstrap_pocket_id, "_get_json", lambda *args: [])
-    created = {}
-    monkeypatch.setattr(
-        bootstrap_pocket_id, "_post_json", lambda client, path, body: created.update(body) or body
-    )
-
-    bootstrap_pocket_id.ensure_oidc_client(None, is_dev)
-
-    assert created["callbackURLs"] == expected
-
-
-def test_bootstrap_fills_auth_urls_from_domain(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AUTH_DOMAIN", "login.example.test")
-    env_path = tmp_path / ".env"
-    env_path.write_text("POCKET_ID_MEMBERS_GROUP_ID=\nPOCKET_ID_OIDC_ISSUER=\nPOCKET_ID_APP_URL=\n")
-
-    bootstrap_pocket_id.update_env_file("members-id", False)
-
-    assert env_path.read_text().splitlines() == [
-        "POCKET_ID_MEMBERS_GROUP_ID=members-id",
-        "POCKET_ID_OIDC_ISSUER=https://login.example.test",
-        "POCKET_ID_APP_URL=https://login.example.test",
-    ]
-
-
-def test_production_bootstrap_requires_a_domain(monkeypatch):
-    monkeypatch.delenv("APP_DOMAIN", raising=False)
-    with pytest.raises(RuntimeError, match="APP_DOMAIN"):
-        bootstrap_pocket_id.public_url("APP_DOMAIN", False)
+    assert "pocket-id" not in services
 
 
 def test_deploy_env_provisions_once_without_printing_contents(tmp_path):
@@ -353,47 +268,13 @@ def test_production_deploy_requires_explicit_auth_mode(tmp_path, mode, rp_id):
         capture_output=True,
         text=True,
     )
-    if not mode:
+    if mode != "native":
         assert result.returncode != 0
-        assert "Set AUTH_MODE=transition" in result.stderr
+        assert "Set AUTH_MODE=native" in result.stderr
         assert not log.exists()
     else:
         assert result.returncode == 0, result.stderr
-        calls = log.read_text()
-        assert ("--profile transition" in calls) is (mode == "transition")
-
-
-@pytest.mark.parametrize("configured_in", ["file", "shell"])
-def test_host_deploy_rejects_transition_with_passkey_host(tmp_path, configured_in):
-    root = Path(__file__).resolve().parents[2]
-    script = (root / "scripts/deploy-host.sh").read_text().replace(
-        'base="$HOME/miootz/$target"', 'base="$TEST_DEPLOY_ROOT/miootz/$target"'
-    )
-    script_path = tmp_path / "deploy-host.sh"
-    script_path.write_text(script)
-    base = tmp_path / "miootz/production"
-    revision = f"{'b' * 40}-42-1"
-    (base / "releases" / revision).mkdir(parents=True)
-    (base / "data").mkdir()
-    rp_entry = "WEBAUTHN_RP_ID=\"auth.example.test\"\n" if configured_in == "file" else ""
-    (base / ".env").write_text(f"AUTH_MODE=transition\n{rp_entry}")
-    log = tmp_path / "docker.log"
-    env = dict(os.environ, TEST_DEPLOY_ROOT=str(tmp_path), TEST_LOG=str(log))
-    env.pop("WEBAUTHN_RP_ID", None)
-    if configured_in == "shell":
-        env["WEBAUTHN_RP_ID"] = "auth.example.test"
-    result = subprocess.run(
-        [
-            "bash", "-c",
-            'docker() { printf "%s\\n" "$*" >> "$TEST_LOG"; }; '
-            'flock() { :; }; source "$1" production "$2"',
-            "test", str(script_path), revision,
-        ],
-        env=env, capture_output=True, text=True,
-    )
-    assert result.returncode != 0
-    assert "Unset WEBAUTHN_RP_ID while AUTH_MODE=transition" in result.stderr
-    assert not log.exists()
+        assert "--profile transition" not in log.read_text()
 
 
 @pytest.mark.parametrize("is_dev", [False, True])
@@ -425,7 +306,7 @@ def test_bootstrap_rejects_transition_with_passkey_host(tmp_path, is_dev, config
         env["WEBAUTHN_RP_ID"] = "auth.example.test"
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     assert result.returncode != 0
-    assert "Unset WEBAUTHN_RP_ID while AUTH_MODE=transition" in result.stderr
+    assert "Set AUTH_MODE=native" in result.stderr
     assert not log.exists()
 
 

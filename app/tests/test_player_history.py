@@ -201,7 +201,7 @@ async def test_admin_player_history(monkeypatch):
         assert d2["history"]["items"][0]["meetup_id"] == m1_id
 
         async def unexpected_work(*args, **kwargs):
-            pytest.fail("Attendance-only requests must not load aggregate stats or Pocket ID data")
+            pytest.fail("Attendance-only requests must not load aggregate stats or account details")
 
         from app.api import users as users_api
 
@@ -240,7 +240,7 @@ async def test_player_history_self_access():
         assert (await ac.get("/rankings", headers={"Authorization": "Bearer user"})).status_code == 200
         async with AsyncSession(engine) as db:
             me = (
-                await db.execute(select(User).where(User.pocket_id_sub == "user-uuid"))
+                await db.execute(select(User).where(User.username == "user-uuid"))
             ).scalar_one()
             other_r = await ac.post(
                 "/users",

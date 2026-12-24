@@ -16,20 +16,20 @@ Miootz is the squad's own tool for running recurring meetups and the matches ins
 
 ## Positioning
 
-Self-hostable and passkey-only: the squad owns the instance (Docker + Traefik), members sign in with Pocket ID passkeys, and notifications use web push rather than email.
+Self-hostable and passkey-only: the squad owns the instance (Docker + Traefik), members sign in with native passkeys, and notifications use web push rather than email.
 
 ## Operating Context
 
 - Typical scene: weekly hall football; players confirm from a phone in the parking lot or on the bench; the referee logs goals from the pitch with gloves on.
 - Rhythm: weekly recurring meetups driven by a schedule template; kickoff countdown, venue + map + weather are pre-match context.
 - Flows that must work hands-busy: join/leave, team assignment (drag rows), goal entry (a leased sheet so two people don't log at once), ratings before the lock at next kickoff.
-- Onboarding: an invite link (web push notification or shared URL) → Pocket ID passkey → the user is in. No email confirmation step.
+- Onboarding: an invite link (web push notification or shared URL) → native passkey → the user is in. No email confirmation step.
 - Plus-one: a confirmed player reserves a guest spot; the guest claims it via link and takes the placeholder's place.
 
 ## Capabilities and Constraints
 
 - Confirmed: signup/leave with capacity and waitlist, skill-based team balance, live match timer + goal entry with lease, peer ratings locked at next kickoff, chat, weather and map per meetup, history of past meetups and matches, admin console (meetups, sessions, attendance, teams, weekly game templates, user roster, invites), web-push notifications (VAPID), installable web app, offline banner.
-- Constraints: Pocket ID is the only identity (RS256 JWT, JWKS); web push is the only notification channel — nothing in this stack sends email; SQLite backend; self-hosted Docker deployment with parameterized hosts.
+- Constraints: native passkeys are the only production identity; web push is the only notification channel — nothing in this stack sends email; SQLite backend; self-hosted Docker deployment with parameterized hosts.
 - Terminology: a **meetup** is the scheduled gathering; a **match** is a game inside it. **Plus-one** is a reserved guest spot. **Lease** is the short lock that keeps one person logging goals.
 
 ## Brand Commitments

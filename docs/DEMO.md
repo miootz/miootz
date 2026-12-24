@@ -56,11 +56,11 @@ uv run python -m app.demo --scenario full
 
 Open [the demo account menu](http://127.0.0.1:5180/api/demo). Select an account; no passkey is needed. Both servers bind to `127.0.0.1`. The API uses port 8010 and the frontend uses 5180, leaving the normal development ports free. Override with `--api-port` and `--frontend-port` if needed.
 
-Stop with Ctrl+C. Selecting an account resets the selected scenario to its initial state. Each run creates a fresh temporary SQLite database; it never seeds or resets `data/miootz.db`, Pocket ID, or any existing account. The temporary database is removed on normal shutdown. The account menu is available only in this separate demo entrypoint, not in the production application.
+Stop with Ctrl+C. Selecting an account resets the selected scenario to its initial state. Each run creates a fresh temporary SQLite database; it never seeds or resets `data/miootz.db` or any existing account. The temporary database is removed on normal shutdown. The account menu is available only in this separate demo entrypoint, not in the production application.
 
 ## In a container
 
-The same two rooms run in a self-contained stack behind the dev stack's Traefik + mkcert TLS (no Pocket ID):
+The same two rooms run in a self-contained stack behind the dev stack's Traefik + mkcert TLS (native demo accounts):
 
 ```sh
 docker compose --env-file .env.dev -f docker-compose.demo.yml up -d --build

@@ -33,19 +33,6 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("sends a fresh ID token only for migration enrollment", async () => {
-  localStorage.setItem("miootz_id_token", "signed-id-token");
-  await registerPasskey(undefined, undefined, true);
-  expect(apiFetch).toHaveBeenNthCalledWith(1, "/auth/register/options", expect.objectContaining({
-    headers: { Authorization: "Bearer signed-id-token" },
-    body: "{}",
-  }));
-  expect(apiFetch).toHaveBeenNthCalledWith(2, "/auth/register/verify", expect.objectContaining({
-    headers: { Authorization: "Bearer signed-id-token" },
-    body: JSON.stringify({ challenge_id: "challenge", credential }),
-  }));
-});
-
 it("uses the browser passkey response for a native sign-in", async () => {
   await signInWithPasskey();
   expect(get).toHaveBeenCalledOnce();
