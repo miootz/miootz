@@ -424,3 +424,77 @@ async def test_detail_exposes_award_state():
         # A confirmed holder sees their count.
         r = await ac.get(f"/meetups/{sid}", headers=hdr("p1"))
         assert r.json()["my_weather_hero_unused"] == 1
+
+
+@pytest.mark.asyncio
+async def test_admin_can_grant_and_remove_weather_hero_per_player():
+    async with await client() as ac:
+        sid = await make_meetup(ac, 4)
+        for token in ("p1", "p2"):
+            rj = await ac.post(f"/meetups/{sid}/join", headers=hdr(token))
+            assert rj.status_code == 200, rj.text
+        p1 = await user_id(ac, "p1")
+
+        # Grant to p1 only.
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero/user/{p1}", headers=hdr("admin")
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["granted"] is True
+
+        # Granting twice conflicts.
+        r = await ac.post(
+            f"/meetups/{sid}/awards/weather-hero/user/{p1}", headers=hdr("admin")
+        )
+        assert r.status_code == 409, r.text
+
+        # Remove it — tombstoned.
+        r = await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero/user/{p1}", headers=hdr("admin")
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["removed"] == 1
+
+        # Bulk grant must respect the tombstone: p1 gets nothing back.
+        r = await ac.post(f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin"))
+        assert r.status_code == 200
+        assert r.json()["granted"] == 1  # only p2
+        async with AsyncSession(engine) as db:
+            awards = (
+                await db.execute(
+                    select(WeatherHeroAward).where(
+                        WeatherHeroAward.user_id == p1,
+                        WeatherHeroAward.granted_meetup_id == sid,
+                    )
+                )
+            ).scalars().all()
+            assert len(awards) == 1
+            assert awards[0].admin_removed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_bulk_undo_keeps_tombstoned_removals():
+    async with await client() as ac:
+        sid = await make_meetup(ac, 4)
+        for token in ("p1", "p2"):
+            await ac.post(f"/meetups/{sid}/join", headers=hdr(token))
+        p1 = await user_id(ac, "p1")
+
+        await ac.post(f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin"))
+        await ac.delete(
+            f"/meetups/{sid}/awards/weather-hero/user/{p1}", headers=hdr("admin")
+        )
+        r = await ac.delete(f"/meetups/{sid}/awards/weather-hero", headers=hdr("admin"))
+        assert r.status_code == 200, r.text
+        # Only p2's unused award was revoked; p1's tombstone survives.
+        assert r.json()["revoked"] == 1
+        async with AsyncSession(engine) as db:
+            tombstones = (
+                await db.execute(
+                    select(WeatherHeroAward).where(
+                        WeatherHeroAward.user_id == p1,
+                        WeatherHeroAward.admin_removed_at.is_not(None),
+                    )
+                )
+            ).scalars().all()
+            assert len(tombstones) == 1

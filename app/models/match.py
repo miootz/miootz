@@ -61,6 +61,9 @@ class MeetupMatch(Base):
     #: 'a' | 'b' when a penalty shootout resolved a tied first match. The
     #: shootout winner takes the de-facto win (stats + pitch rotation).
     penalty_winner: Mapped[str | None] = mapped_column(String, nullable=True)
+    #: 'a' | 'b' — which team takes the first penalty kick. Chosen by the
+    #: referee before the shootout starts; shots alternate from there.
+    penalty_first_team: Mapped[str | None] = mapped_column(String, nullable=True)
     penalty_skipped: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     auto_queued: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     #: Historical result entered independently of the individual kicks.

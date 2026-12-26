@@ -443,7 +443,7 @@ it("starts a new match from the Start new match flow with picked teams", async (
 it("gives a shootout the space above the pending match and restores the timer on dismissal", async () => {
   const opener: MatchSummary = { ...match, status: "completed" };
   const pending: MatchSummary = { ...match, id: 11, match_number: 2, status: "pending" };
-  const shootout = { available: true, winner: null, shots: [], counts: { a: 0, b: 0 }, decided: false };
+  const shootout = { available: true, winner: null, first_team: "a" as const, next_team: "a" as const, shots: [], counts: { a: 0, b: 0 }, decided: false };
   vi.mocked(fetchMeetupMatches).mockResolvedValue({ ...response(), matches: [opener, pending] });
   vi.mocked(fetchPenalty).mockResolvedValue(shootout);
   vi.mocked(skipPenaltyShootout).mockImplementation(async () => {
@@ -465,7 +465,7 @@ it("gives a shootout the space above the pending match and restores the timer on
 
 it("blocks the next match until the referee skips the shootout", async () => {
   const opener: MatchSummary = { ...match, status: "completed" };
-  const shootout = { available: true, winner: null, shots: [], counts: { a: 0, b: 0 }, decided: false };
+  const shootout = { available: true, winner: null, first_team: "a" as const, next_team: "a" as const, shots: [], counts: { a: 0, b: 0 }, decided: false };
   vi.mocked(fetchMeetupMatches).mockResolvedValue({ ...response(), matches: [opener] });
   vi.mocked(fetchPenalty).mockResolvedValue(shootout);
   vi.mocked(skipPenaltyShootout).mockImplementation(async () => {

@@ -181,7 +181,9 @@ async def test_admin_can_correct_kickoff_and_insert_substitution_before_a_saved_
         url = f"{base}/substitutions"
         p1, p2, p3, tp1 = (ids[token] for token in TOKENS)
         later = {"team": "b", "player_off": p3, "player_on": tp1, "elapsed_seconds": 240}
-        assert (await ac.post(url, json=later, headers=hdr("p1"))).status_code == 403
+        # Present members now share admin access to historical lineup edits;
+        # both hit the same "match not completed" guard here.
+        assert (await ac.post(url, json=later, headers=hdr("p1"))).status_code == 409
         assert (await ac.post(url, json=later, headers=hdr("admin"))).status_code == 409
 
         async with AsyncSession(engine) as db:
@@ -244,7 +246,9 @@ async def test_admin_can_backfill_and_edit_historical_goal_without_changing_resu
             "team": "a", "scorer_id": p2, "assist_id": p1,
             "goalkeeper_id": keeper, "intent_id": "history-a1",
         }
-        assert (await ac.put(url, json=body, headers=hdr("p1"))).status_code == 403
+        # Present members share admin access to historical goal attribution;
+        # both hit the same "match not completed" guard here.
+        assert (await ac.put(url, json=body, headers=hdr("p1"))).status_code == 409
         assert (await ac.put(url, json=body, headers=admin)).status_code == 409
 
         async with AsyncSession(engine) as db:

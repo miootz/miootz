@@ -29,3 +29,6 @@ class WeatherHeroAward(Base):
     granted_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     used_meetup_id: Mapped[int | None] = mapped_column(ForeignKey("meetups.id"), nullable=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: Set when an admin removed the award for a meetup — a tombstone that
+    #: keeps bulk grant/undo from handing it back to that player.
+    admin_removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

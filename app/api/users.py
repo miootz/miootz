@@ -32,6 +32,7 @@ from app.services.native_auth import issue_link, require_recent_auth, relying_pa
 from app.models.match import MatchSubstitution, MeetupMatch
 from app.models.match_goal import MatchGoal
 from app.models.meetup import Attendance, MatchScore, Meetup
+from app.models.award import WeatherHeroAward
 from app.models.rating import Rating
 from app.services import player_attributes as player_attributes_service
 from app.services import rankings_service
@@ -691,6 +692,27 @@ async def admin_get_player_history(
             mid: round(float(avg), 2) for mid, avg in ratings.all() if avg is not None
         }
 
+    # Weather Hero state per meetup on this page, so admins can grant or
+    # remove the award without leaving the player detail view.
+    award_map: dict[int, dict] = {}
+    if meetup_ids:
+        awards = await db.execute(
+            select(WeatherHeroAward).where(
+                WeatherHeroAward.user_id == user_id,
+                WeatherHeroAward.granted_meetup_id.in_(meetup_ids),
+            )
+        )
+        for award in awards.scalars().all():
+            entry = award_map.setdefault(
+                award.granted_meetup_id,
+                {"granted": False, "used": False, "tombstoned": False},
+            )
+            entry["granted"] = True
+            if award.used_at is not None:
+                entry["used"] = True
+            if award.admin_removed_at is not None:
+                entry["tombstoned"] = True
+
     items = []
     metrics_map = await rankings_service.get_user_meetup_metrics(
         db, user_id, meetup_ids
@@ -708,6 +730,7 @@ async def admin_get_player_history(
                 "score_team": score_map.get((m.id, "team")),
                 "score_individual": score_map.get((m.id, "individual")),
                 "rating_avg": rating_map.get(m.id),
+                "weather_hero": award_map.get(m.id, {"granted": False, "used": False, "tombstoned": False}),
                 "metrics": {
                     **pm,
                     "win_rate": round(pm["wins"] / pm["matches"], 3)
@@ -934,3 +957,86 @@ async def admin_delete_user(
         f"Deleted user '{del_name}' from the app",
     )
     return {"message": "User deleted successfully"}
+
+
+@router.get("/{user_id}/weather-hero/available")
+async def get_available_weather_hero_awards(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Get the count of available (unused, non-tombstoned) Weather Hero awards for a user."""
+    result = await db.execute(
+        select(func.count(WeatherHeroAward.id)).where(
+            WeatherHeroAward.user_id == user_id,
+            WeatherHeroAward.used_at.is_(None),
+            WeatherHeroAward.admin_removed_at.is_(None),
+        )
+    )
+    count = result.scalar() or 0
+    return {"available": count}
+
+
+@router.post("/{user_id}/weather-hero/global")
+async def grant_global_weather_hero(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Grant a global Weather Hero award to a user (not tied to any meetup)."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    try:
+        db.add(WeatherHeroAward(user_id=user_id, granted_meetup_id=None))
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to grant award: {str(e)}")
+    
+    log_action(
+        request,
+        "user",
+        "award.weather_hero_granted_global",
+        f"Granted global Weather Hero award to {user.display_name}",
+    )
+    return {"granted": True}
+
+
+@router.delete("/{user_id}/weather-hero/global")
+async def remove_global_weather_hero(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Remove a global Weather Hero award from a user (not tied to any meetup)."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    result = await db.execute(
+        select(WeatherHeroAward).where(
+            WeatherHeroAward.user_id == user_id,
+            WeatherHeroAward.granted_meetup_id.is_(None),
+            WeatherHeroAward.used_at.is_(None),
+            WeatherHeroAward.admin_removed_at.is_(None),
+        ).limit(1)
+    )
+    award = result.scalars().first()
+    if not award:
+        raise HTTPException(status_code=404, detail="No available global Weather Hero award found")
+    
+    from datetime import timezone
+    award.admin_removed_at = datetime.now(timezone.utc)
+    await db.commit()
+    
+    log_action(
+        request,
+        "user",
+        "award.weather_hero_removed_global",
+        f"Removed global Weather Hero award from {user.display_name}",
+    )
+    return {"removed": True}

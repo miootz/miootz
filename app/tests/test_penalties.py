@@ -381,12 +381,92 @@ async def test_finish_preserves_manually_queued_pair():
 
 
 @pytest.mark.asyncio
-async def test_only_admin_can_reset_or_delete_match():
+async def test_present_member_can_reset_or_delete_match():
     async with await client() as ac:
         sid, mid, _ = await make_tied_first_match(ac)
         reset = f"/meetups/{sid}/matches/{mid}/timer/reset"
         match = f"/meetups/{sid}/matches/{mid}"
-        assert (await ac.post(reset, headers=hdr("p1"))).status_code == 403
-        assert (await ac.delete(match, headers=hdr("p1"))).status_code == 403
-        assert (await ac.post(reset, headers=hdr("admin"))).status_code == 200
-        assert (await ac.delete(match, headers=hdr("admin"))).status_code == 204
+        # p1 is a confirmed attendee inside the presence window — full control.
+        assert (await ac.post(reset, headers=hdr("p1"))).status_code == 200
+        assert (await ac.delete(match, headers=hdr("p1"))).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_referee_can_pick_first_kicking_team():
+    async with await client() as ac:
+        sid, mid, ids = await make_tied_first_match(ac)
+        await end_tied(ac, sid, mid)
+
+        # Team B picked to kick first — B must shoot before A.
+        r = await ac.post(
+            f"/meetups/{sid}/matches/{mid}/penalty/first-team",
+            json={"team": "b"},
+            headers=hdr("p1"),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["first_team"] == "b"
+        assert r.json()["next_team"] == "b"
+
+        r = await shoot(ac, sid, mid, "a", True, ids["p1"])
+        assert r.status_code == 400, r.text
+        r = await shoot(ac, sid, mid, "b", True, ids["p2"])
+        assert r.status_code == 200, r.text
+        assert r.json()["next_team"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_first_team_locked_once_shootout_started():
+    async with await client() as ac:
+        sid, mid, ids = await make_tied_first_match(ac)
+        await end_tied(ac, sid, mid)
+        assert (await shoot(ac, sid, mid, "a", True, ids["p1"])).status_code == 200
+        r = await ac.post(
+            f"/meetups/{sid}/matches/{mid}/penalty/first-team",
+            json={"team": "b"},
+            headers=hdr("p1"),
+        )
+        assert r.status_code == 409, r.text
+
+
+@pytest.mark.asyncio
+async def test_early_finish_declares_leader_and_queues_next_match():
+    async with await client() as ac:
+        sid, mid, ids = await make_tied_first_match(ac)
+        body = await end_tied(ac, sid, mid)
+        next_id = body["next_match"]["id"]
+
+        # A leads 2-0 after two shots; early finish must accept it.
+        assert (await shoot(ac, sid, mid, "a", True, ids["p1"])).status_code == 200
+        assert (await shoot(ac, sid, mid, "b", False, ids["p2"])).status_code == 200
+        assert (await shoot(ac, sid, mid, "a", True, ids["p1"])).status_code == 200
+        assert (await shoot(ac, sid, mid, "b", False, ids["p2"])).status_code == 200
+        r = await ac.post(
+            f"/meetups/{sid}/matches/{mid}/penalty/finish",
+            json={"early": True},
+            headers=hdr("p1"),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["winner"] == "a"
+        assert (r.json()["match"]["penalty_score_a"], r.json()["match"]["penalty_score_b"]) == (2, 0)
+        # Winner stays home; the auto-queued opponent is swapped in as away.
+        nxt = r.json()["next_match"]
+        assert nxt["id"] == next_id
+        assert {u["id"] for u in nxt["team_a"]["users"]} == {ids["p1"]}
+        assert {u["id"] for u in nxt["team_b"]["users"]} == {ids["p2"]}
+
+
+@pytest.mark.asyncio
+async def test_early_finish_tie_is_decided_randomly():
+    async with await client() as ac:
+        sid, mid, ids = await make_tied_first_match(ac)
+        await end_tied(ac, sid, mid)
+        # Level shootout: one goal each.
+        assert (await shoot(ac, sid, mid, "a", True, ids["p1"])).status_code == 200
+        assert (await shoot(ac, sid, mid, "b", True, ids["p2"])).status_code == 200
+        r = await ac.post(
+            f"/meetups/{sid}/matches/{mid}/penalty/finish",
+            json={"early": True},
+            headers=hdr("p1"),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["winner"] in ("a", "b")

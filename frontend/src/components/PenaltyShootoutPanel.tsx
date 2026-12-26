@@ -3,6 +3,7 @@ import {
   addPenaltyShot,
   finishPenaltyShootout,
   fetchPenalty,
+  setPenaltyFirstTeam,
   undoPenaltyShot,
   skipPenaltyShootout,
   type MatchSummary,
@@ -14,8 +15,8 @@ import { Check, Loader2, RotateCcw, X } from "lucide-react";
 /**
  * Quick penalty-shootout logger for a tied first match. Shows up
  * automatically in the referee view; taps are logged in turn (teams
- * alternate, team A first) with the taker picked per shot — the order
- * is decided on the pitch.
+ * alternate, starting with the team the referee picked) with the taker
+ * picked per shot — the order is decided on the pitch.
  */
 export function PenaltyShootoutPanel({
   meetupId,
@@ -39,7 +40,7 @@ export function PenaltyShootoutPanel({
       // Default the taker picker to the first roster player of the team
       // on turn — one less tap in the rain.
       const counts = s.counts;
-      const onTurn = counts.a === counts.b ? "a" : "b";
+      const onTurn = s.next_team ?? (counts.a === counts.b ? "a" : "b");
       const roster = (onTurn === "a" ? match.team_a : match.team_b).users;
       if (roster.length && !roster.some((u) => u.id === scorerId)) {
         setScorerId(roster[0].id);
@@ -60,6 +61,22 @@ export function PenaltyShootoutPanel({
     if (state?.winner) doneRef.current?.focus();
   }, [state?.winner]);
 
+  const pickFirstTeam = async (team: "a" | "b") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await setPenaltyFirstTeam(meetupId, match.id, team);
+      setState(next);
+      const roster = (team === "a" ? match.team_a : match.team_b).users;
+      if (roster.length) setScorerId(roster[0].id);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "Could not set the first kicker", "error");
+      void load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!state) {
     return (
       <section className="border border-line bg-panel p-4">
@@ -68,8 +85,39 @@ export function PenaltyShootoutPanel({
     );
   }
 
-  const nextTeam: "a" | "b" =
-    state.counts.a === state.counts.b ? "a" : "b";
+  // Pre-step: the referee chooses which team kicks first before any shot.
+  if (state.first_team == null && state.shots.length === 0 && !state.winner) {
+    const teams: Array<{ key: "a" | "b"; name: string; roster: MatchSummary["team_a"]["users"] }> = [
+      { key: "a", name: match.team_a.name, roster: match.team_a.users },
+      { key: "b", name: match.team_b.name, roster: match.team_b.users },
+    ];
+    return (
+      <section className="border border-line bg-panel p-4 space-y-4">
+        <h3 className="text-2xs font-bold uppercase tracking-[0.14em] text-ink-dim">
+          Penalty shootout
+        </h3>
+        <p className="text-sm text-ink">Which team takes the penalties first?</p>
+        <div className="grid grid-cols-1 gap-3">
+          {teams.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              disabled={busy}
+              onClick={() => void pickFirstTeam(t.key)}
+              className="min-h-[56px] border-2 border-ink/30 px-4 py-3 text-left hover:bg-raised disabled:opacity-50 active:scale-[0.98] transition-transform"
+            >
+              <span className="block text-base font-bold text-ink">{t.name}</span>
+              <span className="mt-1 block text-xs text-ink-dim">
+                {t.roster.map((u) => u.display_name).join(", ") || "No players on roster"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  const nextTeam: "a" | "b" = state.next_team ?? (state.counts.a === state.counts.b ? "a" : "b");
   const roster = (nextTeam === "a" ? match.team_a : match.team_b).users;
   const teamName = (t: "a" | "b") =>
     t === "a" ? match.team_a.name : match.team_b.name;
@@ -106,11 +154,12 @@ export function PenaltyShootoutPanel({
     }
   };
 
-  const finish = async () => {
-    if (busy || !state.decided) return;
+  const finish = async (early: boolean) => {
+    if (busy) return;
+    if (!early && !state.decided) return;
     setBusy(true);
     try {
-      const res = await finishPenaltyShootout(meetupId, match.id);
+      const res = await finishPenaltyShootout(meetupId, match.id, early);
       showToast(`${teamName(res.winner)} wins the shootout`, "success");
       // Keep the result on screen — the winner line and shots stay visible
       // until the user taps Done (which closes the panel).
@@ -244,14 +293,24 @@ export function PenaltyShootoutPanel({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void skip()}
-            disabled={busy}
-            className="min-h-[44px] border border-line px-3 py-2 text-sm font-semibold text-ink-dim hover:text-ink disabled:opacity-40"
-          >
-            Skip shootout
-          </button>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => void skip()}
+              disabled={busy}
+              className="min-h-[44px] border border-line px-3 py-2 text-sm font-semibold text-ink-dim hover:text-ink disabled:opacity-40"
+            >
+              Skip shootout
+            </button>
+            <button
+              type="button"
+              onClick={() => void finish(true)}
+              disabled={busy}
+              className="min-h-[44px] border-2 border-ink/30 px-3 py-2 text-sm font-bold text-ink hover:bg-raised disabled:opacity-40 active:scale-[0.98] transition-transform"
+            >
+              Finish now
+            </button>
+          </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -264,7 +323,7 @@ export function PenaltyShootoutPanel({
             {state.decided && (
               <button
                 type="button"
-                onClick={() => void finish()}
+                onClick={() => void finish(false)}
                 disabled={busy}
                 className="min-h-[44px] flex-1 items-center justify-center gap-1.5 bg-ink text-board px-3 py-2 text-sm font-bold hover:bg-white/90 disabled:opacity-50"
               >

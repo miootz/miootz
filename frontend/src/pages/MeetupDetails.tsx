@@ -4,6 +4,7 @@ import {
 	Hourglass,
 	MapPin,
 	PartyPopper,
+	Plus,
 	Share,
 	Trophy,
 	Shield,
@@ -471,7 +472,7 @@ function MeetupAttendanceActions({
 	);
 }
 
-function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin }: { meetupId: number; hasPitchCapacity: boolean; isAdmin: boolean }) {
+function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin, isConfirmedAttendee }: { meetupId: number; hasPitchCapacity: boolean; isAdmin: boolean; isConfirmedAttendee: boolean }) {
 	const { tokens } = useAuth();
 	const [snapshot, setSnapshot] = useState<{ meetupId: number; matches: MatchSummary[]; twoPitch: boolean }>();
 	useEffect(() => {
@@ -507,7 +508,7 @@ function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin }: { meetupId: num
 			<h2 className="text-lg font-bold text-ink flex items-center gap-2">
 				<Trophy className="h-5 w-5 text-ink-dim" aria-hidden />
 				Matches
-				{isAdmin && !showPitches && (
+				{(isAdmin || isConfirmedAttendee) && !showPitches && (
 					<Link to={`/meetup-matches/${meetupId}`}
 						className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-line text-ink-dim hover:bg-raised hover:text-ink">
 						<Shield size={13} />
@@ -519,6 +520,13 @@ function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin }: { meetupId: num
 			{matches.filter((match) => match.status !== "completed").map((match) => (
 				<LiveMatchBanner key={match.id} meetupId={meetupId} matchId={match.id} />
 			))}
+			{(isAdmin || isConfirmedAttendee) && matches.filter((match) => match.status !== "completed").length === 0 && (
+				<Link to={`/meetup-matches/${meetupId}?action=start-match`}
+					className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 border border-dashed border-line text-ink-dim text-sm font-medium hover:bg-raised hover:text-ink active:scale-[0.99] transition-colors">
+					<Plus className="w-4 h-4" />
+					Start a new match
+				</Link>
+			)}
 		</>
 	);
 }
@@ -554,7 +562,7 @@ export const MeetupDetails: React.FC<MeetupDetailsProps> = ({
 				{/* 1. Match results — from T-15 min, in place of attendance */}
 				{resultsMode && !isNaN(meetupIdNum) && (
 					<section className="space-y-3">
-						<LiveMatchBoard meetupId={meetupIdNum} hasPitchCapacity={hasPitchCapacity} isAdmin={me?.is_admin === true} />
+						<LiveMatchBoard meetupId={meetupIdNum} hasPitchCapacity={hasPitchCapacity} isAdmin={me?.is_admin === true} isConfirmedAttendee={meetup.myAttendance === 'confirmed'} />
 						<MatchHistoryList
 							meetupId={meetupIdNum}
 							editable

@@ -63,7 +63,7 @@ describe("PenaltyShootoutPanel", () => {
     fireEvent.click(confirm);
 
     await waitFor(() => expect(screen.getByText(/Blue wins the shootout/)).toBeInTheDocument());
-    expect(finishMockAsync).toHaveBeenCalledWith(1, 10);
+    expect(finishMockAsync).toHaveBeenCalledWith(1, 10, false);
     expect(onFinished).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
     expect(screen.getByText("1 – 0")).toBeVisible();

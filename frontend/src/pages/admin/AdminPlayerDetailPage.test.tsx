@@ -94,12 +94,14 @@ describe("AdminPlayerDetailPage", () => {
           status: "confirmed", previous_status: null, joined_at: "2026-12-01T10:00:00Z",
           score_team: null, score_individual: null, rating_avg: 4.5,
           goals: 2, assists: 1, cleansheets: 1, perf_effect: 0.05,
+          weather_hero: { granted: true, used: false, tombstoned: false },
         },
         {
           meetup_id: 8, start_time: "2026-11-24T18:00:00Z", location: "Ice Rink",
           status: "waitlisted", previous_status: null, joined_at: "2026-11-24T10:00:00Z",
           score_team: null, score_individual: null, rating_avg: null,
           goals: 0, assists: 0, cleansheets: 0, perf_effect: null,
+          weather_hero: { granted: false, used: false, tombstoned: false },
         },
       ],
     };
