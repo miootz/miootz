@@ -967,7 +967,7 @@ export function RefereePage() {
           team_a_idx: selectedTeamA,
           team_b_idx: selectedTeamB,
         });
-        if (twoPitch && (routeMatchId != null || selectedPitch !== null)) navigate(`/meetup-matches/${sid}/${match.id}`);
+        navigate(`/meetup-matches/${sid}/${match.id}`);
         showToast("New match ready — start the timer!", "success");
       }
       setSelectingTeams(false);
