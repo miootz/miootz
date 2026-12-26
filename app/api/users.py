@@ -989,8 +989,12 @@ async def grant_global_weather_hero(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    db.add(WeatherHeroAward(user_id=user_id, granted_meetup_id=None))
-    await db.commit()
+    try:
+        db.add(WeatherHeroAward(user_id=user_id, granted_meetup_id=None))
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to grant award: {str(e)}")
     
     log_action(
         request,
@@ -1009,6 +1013,10 @@ async def remove_global_weather_hero(
     _: User = Depends(require_admin),
 ):
     """Remove a global Weather Hero award from a user (not tied to any meetup)."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
     result = await db.execute(
         select(WeatherHeroAward).where(
             WeatherHeroAward.user_id == user_id,
@@ -1021,7 +1029,8 @@ async def remove_global_weather_hero(
     if not award:
         raise HTTPException(status_code=404, detail="No available global Weather Hero award found")
     
-    award.admin_removed_at = datetime.utcnow()
+    from datetime import timezone
+    award.admin_removed_at = datetime.now(timezone.utc)
     await db.commit()
     
     log_action(
