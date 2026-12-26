@@ -18,7 +18,6 @@ import json
 import math
 from pathlib import Path
 import sys
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -358,38 +357,23 @@ async def upsert_users(db, ratings, runners, links, admins):
     for name, skill in ratings.items():
         user = await db.scalar(select(User).where(User.historical_roster_name == name))
         if user is None:
-            candidates = []
             if name in links:
-                linked = await db.scalar(
-                    select(User).where(User.pocket_id_sub == links[name])
-                )
-                if linked is not None:
-                    candidates.append(linked)
-            candidates.extend(
-                (
-                    await db.scalars(
-                        select(User).where(
-                            User.sso_preferred_username == name,
-                            User.historical_roster_name.is_(None),
-                        )
-                    )
-                ).all()
-            )
-            if len({u.id for u in candidates}) > 1:
-                raise ValueError(f"{name}: more than one existing user could match")
-            if candidates:
-                user = candidates[0]
-                if user.historical_roster_name is not None:
-                    raise ValueError(
-                        f"{name}: existing Pocket ID belongs to another roster player"
-                    )
-                if user.pocket_id_sub and user.pocket_id_sub != links.get(name):
-                    raise ValueError(
-                        f"{name}: confirm the existing account with --link-pocket-id"
-                    )
+                user = await db.get(User, links[name])
+                if not user or user.is_guest or user.historical_roster_name is not None:
+                    raise ValueError(f"{name}: invalid or already assigned player ID")
             else:
-                user = User(sso_display_name=name, sso_preferred_username=name)
-                db.add(user)
+                matches = (await db.scalars(select(User).where(
+                    (User.username == name) | (User.name == name),
+                    User.is_guest.is_(False),
+                    User.historical_roster_name.is_(None),
+                ))).all()
+                if len(matches) > 1 or (matches and matches[0].has_passkey):
+                    raise ValueError(f"{name}: confirm the existing account with --link-user")
+                if matches:
+                    user = matches[0]
+                else:
+                    user = User(name=name, username=name)
+                    db.add(user)
             user.historical_roster_name = name
         if user.seed_skill is None:
             user.seed_skill = skill
@@ -397,18 +381,8 @@ async def upsert_users(db, ratings, runners, links, admins):
             user.pac = 4.2  # 90 on the displayed attribute scale.
         if name in admins:
             user.is_admin = True
-        if name in links:
-            subject = links[name]
-            if user.pocket_id_sub not in (None, subject):
-                raise ValueError(
-                    f"{name}: existing Pocket ID link differs from the requested one"
-                )
-            linked = await db.scalar(select(User).where(User.pocket_id_sub == subject))
-            if linked is not None and linked is not user:
-                raise ValueError(
-                    f"{name}: Pocket ID is already linked to a different user"
-                )
-            user.pocket_id_sub = subject
+        if name in links and user.id != links[name]:
+            raise ValueError(f"{name}: existing player link differs from requested ID")
         users[name] = user
     await db.flush()
     return {name: user.id for name, user in users.items()}
@@ -749,11 +723,11 @@ def main():
         help="Roster name for the account credited with recording the imported events",
     )
     parser.add_argument(
-        "--link-pocket-id",
+        "--link-user",
         action="append",
         default=[],
-        metavar="PLAYER=UUID",
-        help="Attach an existing Pocket ID account to a roster player",
+        metavar="PLAYER=USER_ID",
+        help="Attach an existing Miootz account to a roster player",
     )
     args = parser.parse_args()
     try:
@@ -778,13 +752,13 @@ def main():
                 f"Unknown roster name for --recorded-by: {args.recorded_by!r}"
             )
         links = {}
-        for link in args.link_pocket_id:
+        for link in args.link_user:
             name, _, subject = link.partition("=")
             if name not in ratings or name in links:
                 raise ValueError(
-                    f"Unknown or repeated player in --link-pocket-id: {name!r}"
+                    f"Unknown or repeated player in --link-user: {name!r}"
                 )
-            links[name] = str(UUID(subject))
+            links[name] = int(subject)
         differences = asyncio.run(
             import_workbook(
                 args.database,

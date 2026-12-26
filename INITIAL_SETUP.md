@@ -45,7 +45,7 @@ mkcert -cert-file docker/traefik/certs/cert.pem \
 ```
 
 Trust the mkcert CA on every test device. Include the auth hostname in both
-the certificate and DNS if you use the Pocket ID transition profile. Start
+the certificate and DNS if you retain an existing passkey hostname. Start
 the dev stack and create the first administrator's link.
 
 ```bash
@@ -117,4 +117,5 @@ recipient. The command prints a time-limited, single-use link. Choose
 
 ## Upgrade from Pocket ID
 
-To keep existing passkeys, follow the [offline import procedure](docs/DEPLOYMENT.md#import-existing-pocket-id-passkeys) and retain the original passkey hostname. If players will enroll new passkeys instead, use [transition mode](docs/DEPLOYMENT.md#upgrade-from-pocket-id). Keep the Pocket ID configuration and data until sign-in and recovery are verified.
+Complete migration on v2.0.3 and verify sign-in and recovery before upgrading
+to v2.1.0. Follow the [upgrade and rollback procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id).

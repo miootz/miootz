@@ -63,6 +63,10 @@ const NOTIF_CATEGORY_META: Record<
     display_name: "Meetup chat",
     description: "New messages in meetups you joined, waitlisted for, or cancelled",
   },
+  mentions: {
+    display_name: "Chat @-mentions",
+    description: "When someone mentions you — even if chat notifications are off",
+  },
   meetup_cancelled: {
     display_name: "Meetup cancelled",
     description: "When an admin removes a meetup",
@@ -304,7 +308,7 @@ export function ProfilePage() {
   }
 
   const u = me.user;
-  const displayName = u.display_name ?? u.pocket_id_sub ?? "—";
+  const displayName = u.display_name ?? "—";
   const avatarUrl = u.avatar_url ?? undefined;
 
   const pushEnabled = import.meta.env.PROD && pushSupported();

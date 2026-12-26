@@ -349,7 +349,7 @@ at every size.
 - **`frontend/public/brand/`** contains Miootz artwork generated locally with
   ComfyUI and graded to the board palette. The portrait stitched-ball art and
   wide football-seam crop are used on the app splash. The court photograph is
-  sized for Pocket ID sign-in. `court-marking.webp` is a subdued crop of that
+  sized for sign-in. `court-marking.webp` is a subdued crop of that
   image for the empty History state.
 
 - **Archivo** (variable 100–900): self-hosted from Google Fonts —

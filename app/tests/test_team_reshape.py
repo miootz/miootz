@@ -21,9 +21,7 @@ TOKENS = [f"p{i}" for i in range(1, 13)]
 
 
 @pytest.fixture(scope="function", autouse=True)
-async def setup_db(monkeypatch):
-    # Keep the roster names fixed while comparing repeated team payloads.
-    monkeypatch.setattr("app.api.middleware._background_sync_sso", lambda *_: None)
+async def setup_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
@@ -39,10 +37,10 @@ async def client() -> AsyncClient:
 
 
 async def create_test_user(
-    db: AsyncSession, display_name: str, pocket_id_sub: str, is_admin: bool = False
+    db: AsyncSession, display_name: str, username: str, is_admin: bool = False
 ) -> User:
     user = User(
-        pocket_id_sub=pocket_id_sub, sso_display_name=display_name, is_admin=is_admin
+        username=username, name=display_name, is_admin=is_admin
     )
     db.add(user)
     await db.commit()
@@ -50,10 +48,10 @@ async def create_test_user(
     return user
 
 
-async def user_id_by_sub(pocket_id_sub: str) -> int:
+async def user_id_by_sub(username: str) -> int:
     async with AsyncSession(engine) as db:
         res = await db.execute(
-            select(User).where(User.pocket_id_sub == pocket_id_sub)
+            select(User).where(User.username == username)
         )
         return res.scalar_one().id
 
@@ -336,10 +334,10 @@ async def test_capacity_updates_waitlist_and_preserves_shape_after_join():
 async def test_auto_balanced_redrafts_when_players_join_after_shape():
     async with await client() as ac:
         async with AsyncSession(engine) as db:
-            db.add(User(pocket_id_sub="admint-uuid", is_admin=True))
+            db.add(User(username="admint-uuid", is_admin=True))
             db.add(RatingSettings(id=1, computed_scores=False))
             db.add_all(
-                User(pocket_id_sub=f"p{i}-uuid", seed_skill=skill, calculated_skill=skill)
+                User(username=f"p{i}-uuid", seed_skill=skill, calculated_skill=skill)
                 for i, skill in enumerate((2.5, 1.5, 1.5, 1.5, 1, 1, 3), 1)
             )
             await db.commit()

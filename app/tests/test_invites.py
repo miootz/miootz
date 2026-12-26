@@ -1,297 +1,96 @@
-"""Tests for user creation and invite flow."""
-
-from datetime import timedelta
+"""Tests for creating players and native enrollment links."""
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.main import app
+from app.core.config import settings
 from app.core.database import Base, engine, async_session
-from app.core.timeutil import utcnow
-from app.models.invite import InviteToken
+from app.models.auth import AuthLink
 from app.models.user import User
-from app.services.pocket_id_client import create_signup_token
+from app.services.native_auth import create_session, token_hash
 
 
-@pytest.fixture(scope="function", autouse=True)
-async def setup_db():
+@pytest.fixture
+async def accounts(monkeypatch):
+    monkeypatch.setattr(settings, "AUTH_MODE", "native")
+    monkeypatch.setattr(settings, "PUBLIC_APP_URL", "https://app.test")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-    async with async_session() as meetup:
-        meetup.add(
-            User(
-                pocket_id_sub="admin-uuid",
-                sso_display_name="Admin",
-                sso_groups=["admins", "members"],
-            )
-        )
-        await meetup.commit()
-    yield
+    async with async_session() as db:
+        admin = User(name="Admin", is_admin=True)
+        player = User(name="Player")
+        enrolled = User(name="Enrolled", webauthn_user_handle="known-handle")
+        guest = User(name="Guest", is_guest=True)
+        db.add_all([admin, player, enrolled, guest])
+        await db.flush()
+        _, admin_token = await create_session(db, admin.id)
+        _, player_token = await create_session(db, player.id)
+        ids = {"admin": admin.id, "player": player.id, "enrolled": enrolled.id, "guest": guest.id}
+        await db.commit()
+        return ids, admin_token, player_token
 
 
-@pytest.mark.asyncio
-async def test_admin_create_user(monkeypatch):
-    """Admin can create a user without Pocket ID."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.post(
-            "/users",
-            json={"first_name": "New", "last_name": "Player", "calculated_skill": 3},
-            headers={"Authorization": "Bearer admintoken"},
-        )
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["id"] is not None
-        assert body["display_name"] == "New Player"
-        assert body["pocket_id_sub"] is None
-        assert body["has_pocket_id"] is False
-
-
-@pytest.mark.asyncio
-async def test_admin_create_user_accepts_half_or_unset_rating():
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        for skill in (None, 0.5, 3.5):
-            r = await ac.post(
-                "/users",
-                json={"first_name": "New", "last_name": "Player", "calculated_skill": skill},
-                headers={"Authorization": "Bearer admintoken"},
-            )
-            assert r.status_code == 200, r.text
-            assert r.json()["seed_skill"] == skill
-        r = await ac.post(
-            "/users",
-            json={"first_name": "New", "last_name": "Player", "calculated_skill": 2.25},
-            headers={"Authorization": "Bearer admintoken"},
-        )
-        assert r.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_admin_create_user_requires_names():
-    """Creating a user requires first and last name."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.post(
-            "/users",
-            json={"first_name": "", "last_name": "Player", "calculated_skill": 3},
-            headers={"Authorization": "Bearer admintoken"},
-        )
-        assert r.status_code == 422, r.text  # Pydantic min_length validation
-
-
-@pytest.mark.asyncio
-async def test_admin_create_user_requires_admin(monkeypatch):
-    """Non-admin cannot create users."""
-    async def _mock_validate_user_token(token: str) -> dict | None:
-        if token == "usertoken":
-            return {
-                "sub": "user-uuid",
-                "email": "user@test.com",
-                "preferred_username": "user",
-                "name": "User",
-                "groups": ["members"],
-            }
-        return None
-
-    monkeypatch.setattr(
-        "app.services.pocket_id_jwt.validate_pocket_id_token",
-        _mock_validate_user_token,
+def client(token):
+    return AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="https://app.test",
+        cookies={"miootz_session": token},
+        headers={"Origin": "https://app.test", "X-Miootz": "1"},
     )
 
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.post(
-            "/users",
-            json={"first_name": "User", "last_name": "Test", "calculated_skill": 3},
-            headers={"Authorization": "Bearer usertoken"},
-        )
-        assert r.status_code == 403, r.text
+
+async def test_admin_creates_player_and_validates_rating(accounts):
+    _, admin_token, _ = accounts
+    async with client(admin_token) as ac:
+        for index, skill in enumerate((None, 0.5, 3.5)):
+            result = await ac.post(
+                "/users", json={"first_name": "New", "last_name": f"Player {index}", "calculated_skill": skill}
+            )
+            assert result.status_code == 200, result.text
+            assert result.json()["display_name"] == f"New Player {index}"
+            assert result.json()["is_guest"] is False
+            assert result.json()["has_passkey"] is False
+            assert result.json()["seed_skill"] == skill
+        assert (await ac.post("/users", json={"first_name": "", "last_name": "Player"})).status_code == 422
+        assert (await ac.post("/users", json={"first_name": "New", "calculated_skill": 2.25})).status_code == 422
 
 
-@pytest.mark.asyncio
-async def test_native_account_links(monkeypatch):
-    from app.core.config import settings
-    from app.services.native_auth import create_session, token_hash
-    from app.models.auth import AuthLink
+async def test_non_admin_cannot_create_players_or_view_links(accounts):
+    _, _, player_token = accounts
+    async with client(player_token) as ac:
+        assert (await ac.post("/users", json={"first_name": "New"})).status_code == 403
+        assert (await ac.get("/invites/admin/list")).status_code == 403
 
-    monkeypatch.setattr(settings, "AUTH_MODE", "native")
-    async with async_session() as db:
-        admin = await db.get(User, 1)
-        admin.is_admin = True
-        _, cookie = await create_session(db, 1)
-        await db.commit()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test",
-                           cookies={"miootz_session": cookie},
-                           headers={"Origin": settings.PUBLIC_APP_URL, "X-Miootz": "1"}) as ac:
-        created = await ac.post("/users", json={"first_name": "Player"})
-        uid = created.json()["id"]
-        invite = await ac.post(f"/users/{uid}/invite")
+
+async def test_native_account_links_are_single_use_capabilities(accounts):
+    ids, admin_token, _ = accounts
+    async with client(admin_token) as ac:
+        invite = await ac.post(f"/users/{ids['player']}/invite")
         assert invite.status_code == 200, invite.text
         raw = invite.json()["token"]
         assert invite.json()["invite_link"].endswith("/welcome#t=" + raw)
-        assert (await ac.post("/users/1/recover")).status_code == 403
         history = await ac.get("/invites/admin/list")
-        assert history.json()[0]["user_id"] == uid
+        assert history.json()[0]["user_id"] == ids["player"]
         assert history.json()[0]["purpose"] == "invite"
         assert raw not in history.text and token_hash(raw) not in history.text
-        recovery = await ac.post(f"/users/{uid}/recover")
+
+        recovery = await ac.post(f"/users/{ids['player']}/recover")
         assert recovery.status_code == 200, recovery.text
         async with async_session() as db:
             assert await db.get(AuthLink, raw) is None
             assert (await db.get(AuthLink, token_hash(raw))).consumed_at
-        disabled = await ac.patch(f"/users/{uid}", json={"disabled": True})
-        assert disabled.status_code == 200
-        assert (await ac.post("/auth/link/preview", json={"token": recovery.json()["token"]})).status_code == 400
+        assert (await ac.post("/auth/link/preview", json={"token": raw})).status_code == 400
+        assert (await ac.patch(f"/users/{ids['player']}", json={"disabled": True})).status_code == 200
+        preview = await ac.post("/auth/link/preview", json={"token": recovery.json()["token"]})
+        assert preview.status_code == 400
 
 
-@pytest.mark.asyncio
-async def test_admin_generate_invite_rejects_linked_user(monkeypatch):
-    """Cannot generate invite for a user who already has Pocket ID."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        # Admin user already has pocket_id_sub
-        r = await ac.post(
-            "/users/1/invite",
-            headers={"Authorization": "Bearer admintoken"},
-        )
-        assert r.status_code == 409, r.text
-
-
-@pytest.mark.asyncio
-async def test_admin_generate_invite_404_for_missing_user(monkeypatch):
-    """Generating invite for non-existent user returns 404."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.post(
-            "/users/9999/invite",
-            headers={"Authorization": "Bearer admintoken"},
-        )
-        assert r.status_code == 404, r.text
-
-
-@pytest.mark.asyncio
-async def test_invite_status_unknown_token():
-    """Unknown tokens 404; the endpoint is public (no Authorization header)."""
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.get("/invites/status", params={"token": "no-such-token"})
-        assert r.status_code == 404, r.text
-
-
-@pytest.mark.asyncio
-async def test_invite_status_pending_redeemed_unknown(monkeypatch):
-    """Welcome-page polling: pending → redeemed via Pocket ID usage count."""
-    async with async_session() as db:
-        db.add(InviteToken(token="pocket-id-test-token-123", first_name="Status", last_name="Test",
-                           user_id=1, expires_at=utcnow() + timedelta(days=1)))
-        await db.commit()
-
-    state = {"usageCount": 0}
-
-    async def _mock_list_signup_tokens(*, newest_first=False, limit=None):
-        # Recent invites must be reachable: Pocket ID pages oldest-first by default.
-        assert newest_first is True
-        assert limit == 100
-        if state["usageCount"] is None:  # Pocket ID unreachable → empty list
-            return []
-        return [{"token": "pocket-id-test-token-123", "usageCount": state["usageCount"]}]
-
-    monkeypatch.setattr("app.api.invites.list_signup_tokens", _mock_list_signup_tokens)
-
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["status"] == "pending"
-        assert "/st/" in body["invite_link"]
-
-        state["usageCount"] = 1
-        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
-        assert r.json()["status"] == "redeemed"
-
-        state["usageCount"] = None
-        r = await ac.get("/invites/status", params={"token": "pocket-id-test-token-123"})
-        assert r.json()["status"] == "unknown"
-
-
-@pytest.mark.asyncio
-async def test_create_signup_token_falls_back_to_live_group(monkeypatch):
-    """A stale configured group id must not kill invites — retry with the live members group."""
-    calls = []
-
-    async def _fake_post(client, url, group_id):
-        calls.append(group_id)
-        # Only the live group is actually assigned by Pocket ID.
-        return (
-            {"token": "tok-live", "userGroups": [{"id": "live-gid"}]}
-            if group_id == "live-gid"
-            else None
-        )
-
-    async def _fake_resolve(client):
-        return "live-gid"
-
-    monkeypatch.setattr("app.services.pocket_id_client._post_signup_token", _fake_post)
-    monkeypatch.setattr(
-        "app.services.pocket_id_client._resolve_live_members_group_id", _fake_resolve
-    )
-    monkeypatch.setattr(
-        "app.core.config.settings.POCKET_ID_MEMBERS_GROUP_ID", "stale-gid"
-    )
-
-    result = await create_signup_token()
-    assert result == {"token": "tok-live", "userGroups": [{"id": "live-gid"}]}
-    assert calls == ["stale-gid", "live-gid"]
-
-
-@pytest.mark.asyncio
-async def test_create_signup_token_without_configured_group_uses_live_lookup(monkeypatch):
-    calls = []
-
-    async def _fake_post(client, url, group_id):
-        calls.append(group_id)
-        return {"token": "tok-live", "userGroups": [{"id": group_id}]}
-
-    async def _fake_resolve(client):
-        return "live-gid"
-
-    monkeypatch.setattr("app.services.pocket_id_client._post_signup_token", _fake_post)
-    monkeypatch.setattr(
-        "app.services.pocket_id_client._resolve_live_members_group_id", _fake_resolve
-    )
-    monkeypatch.setattr("app.core.config.settings.POCKET_ID_MEMBERS_GROUP_ID", "")
-
-    result = await create_signup_token()
-    assert result["token"] == "tok-live"
-    assert calls == ["live-gid"]
-
-
-@pytest.mark.asyncio
-async def test_invite_status_local_used_flag_wins(monkeypatch):
-    """A locally used invite reports redeemed even if Pocket ID says unused."""
-    async with async_session() as db:
-        db.add(
-            InviteToken(
-                token="already-used",
-                first_name="Used",
-                last_name="Invite",
-                expires_at=utcnow() + timedelta(days=1),
-                used=True,
-                user_id=1,
-            )
-        )
-        await db.commit()
-
-    async def _mock_list_signup_tokens(*, newest_first=False, limit=None):
-        return []
-
-    monkeypatch.setattr("app.api.invites.list_signup_tokens", _mock_list_signup_tokens)
-
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r = await ac.get("/invites/status", params={"token": "already-used"})
-        assert r.status_code == 200, r.text
-        assert r.json()["status"] == "redeemed"
+async def test_link_issuance_excludes_enrolled_admin_guest_and_missing_player(accounts):
+    ids, admin_token, _ = accounts
+    async with client(admin_token) as ac:
+        assert (await ac.post(f"/users/{ids['enrolled']}/invite")).status_code == 409
+        assert (await ac.post(f"/users/{ids['admin']}/recover")).status_code == 403
+        assert (await ac.post(f"/users/{ids['guest']}/invite")).status_code == 403
+        assert (await ac.post("/users/9999/invite")).status_code == 404

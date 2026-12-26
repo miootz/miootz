@@ -1,6 +1,6 @@
 import { demoRoom, roomStorageKey } from '../utils/demoRoom';
 
-/** Consume only same-origin app paths saved before OIDC sign-in. */
+/** Consume only same-origin app paths saved before sign-in. */
 export function consumeReturnPath(): string {
   const key = roomStorageKey('miootz_return_path');
   const path = sessionStorage.getItem(key);

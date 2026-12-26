@@ -18,10 +18,10 @@ async def setup_db():
 
 
 async def create_test_user(
-    db: AsyncSession, display_name: str, pocket_id_sub: str, is_admin: bool = False
+    db: AsyncSession, display_name: str, username: str, is_admin: bool = False
 ) -> User:
     user = User(
-        pocket_id_sub=pocket_id_sub, sso_display_name=display_name, is_admin=is_admin
+        username=username, name=display_name, is_admin=is_admin
     )
     db.add(user)
     await db.commit()
@@ -111,7 +111,7 @@ async def test_meetup_lifecycle():
         async with AsyncSession(engine) as db:
             from sqlalchemy import select
 
-            res = await db.execute(select(User).where(User.pocket_id_sub == "p3-uuid"))
+            res = await db.execute(select(User).where(User.username == "p3-uuid"))
             u = res.scalar()
             assert u is not None
             user_id = u.id
@@ -159,7 +159,7 @@ async def test_admin_override():
             from sqlalchemy import select
 
             res = await db.execute(
-                select(User).where(User.pocket_id_sub == "p1_2-uuid")
+                select(User).where(User.username == "p1_2-uuid")
             )
             u = res.scalar()
             assert u is not None
@@ -243,7 +243,7 @@ async def test_patch_meetup_teams_admin():
 
             ids = {}
             for sub in ("tp1-uuid", "tp2-uuid", "tp3-uuid", "tp4-uuid"):
-                res = await db.execute(select(User).where(User.pocket_id_sub == sub))
+                res = await db.execute(select(User).where(User.username == sub))
                 u = res.scalar()
                 assert u is not None
                 ids[sub] = str(u.id)

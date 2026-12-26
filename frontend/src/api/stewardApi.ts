@@ -153,7 +153,7 @@ export async function releaseLease(
 export interface GoalPerson {
   id: number;
   display_name: string;
-  /** Proxied Pocket ID picture (see Avatar component); may be null. */
+  /** Profile picture URL; may be null. */
   avatar_url?: string | null;
 }
 

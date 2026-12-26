@@ -13,8 +13,7 @@ flock -n 9 || { echo 'Another deployment is using this target' >&2; exit 1; }
 
 if [[ "$target" == production ]]; then
   [[ -d "$base/data" ]] || { echo 'Production data directory is missing' >&2; exit 1; }
-  # Existing v1 env files have no AUTH_MODE. Require an explicit selection so
-  # a deployment cannot silently disable Pocket ID before accounts migrate.
+  # Require explicit native mode before starting the production release.
   env_get() {
     awk -v key="$1" '
     $0 ~ "^[[:space:]]*" key "=" {
@@ -26,23 +25,12 @@ if [[ "$target" == production ]]; then
     ' "$base/.env"
   }
   auth_mode=$(env_get AUTH_MODE)
-  case "$auth_mode" in
-    native|transition) ;;
-    *) echo 'Set AUTH_MODE=transition for new enrollment via Pocket ID or AUTH_MODE=native for new installations or offline passkey imports in the host .env before deploying.' >&2; exit 1 ;;
-  esac
-  if [[ "$auth_mode" == transition ]] &&
-     [[ -n "$(env_get WEBAUTHN_RP_ID)" || -n "${WEBAUTHN_RP_ID:-}" ]]; then
-    echo 'Unset WEBAUTHN_RP_ID while AUTH_MODE=transition; Pocket ID must retain its host until it is stopped.' >&2
-    exit 1
-  fi
+  [[ "$auth_mode" == native ]] || { echo 'Set AUTH_MODE=native in the host .env. Complete any legacy migration on v2.0.3 first.' >&2; exit 1; }
   export AUTH_MODE="$auth_mode"
   export MIOOTZ_DATA_DIR="$base/data"
   ln -s "$base/.env" "$release/.env"
   ln -s "$base/data" "$release/data"
   compose=(docker compose --project-name miootz --env-file "$base/.env" -f "$release/docker-compose.yml")
-  if [[ "$auth_mode" == "transition" ]]; then
-    compose+=(--profile transition)
-  fi
 else
   compose=(docker compose --project-name miootz-demo --env-file "$base/.env" -f "$release/docker-compose.demo-hosted.yml")
 fi
@@ -60,7 +48,7 @@ fi
 healthy=false
 for _ in {1..60}; do
   if [[ "$target" == production ]]; then
-    if "${compose[@]}" exec -T api python -c 'import os, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/health", headers={"Host": os.environ["APP_DOMAIN"]}), timeout=2); os.environ.get("AUTH_MODE") != "transition" or urllib.request.urlopen("http://pocket-id:1411/health", timeout=2)' </dev/null >/dev/null 2>&1 && \
+    if "${compose[@]}" exec -T api python -c 'import os, urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/health", headers={"Host": os.environ["APP_DOMAIN"]}), timeout=2)' </dev/null >/dev/null 2>&1 && \
        "${compose[@]}" exec -T frontend wget -q -O /dev/null http://127.0.0.1/ </dev/null; then
       healthy=true; break
     fi

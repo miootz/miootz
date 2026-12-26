@@ -23,7 +23,6 @@ What we consider in scope:
   sessions, auth middleware, rate limiting, and the SQLite database layer.
 - **React frontend** (`frontend/`) — passkey ceremonies, session handling
   and routing.
-- **Pocket ID transition** — legacy account verification and enrollment.
 - **Web Push / VAPID** — VAPID-signed push delivery (`pywebpush` /
   `py-vapid`). There is no mail server and no SMTP in this stack; if you
   find an issue in push delivery, it belongs to this component.
@@ -46,8 +45,7 @@ self-run instance without credentials.
 ## Session security
 
 Native sessions use secure, HttpOnly cookies. Protect against cross-site
-requests and script injection. During an enabled Pocket ID transition the
-legacy sign-in flow still has its own token-handling constraints.
+requests and script injection.
 
 ## Preferred Language
 

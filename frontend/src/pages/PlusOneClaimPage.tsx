@@ -1,3 +1,4 @@
+import { roomStorageKey } from "../utils/demoRoom";
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { UserPlus, CheckCircle, AlertCircle } from "lucide-react";
@@ -10,7 +11,6 @@ import { useAuth } from "../auth/useAuth";
 import { SKILL_SCALE_BLURB } from "../components/OnboardingCard";
 import { useToast } from "../context/ToastContext";
 import { hapticError, hapticSuccess } from "../utils/haptics";
-import { roomStorageKey } from "../utils/demoRoom";
 
 export function PlusOneClaimPage() {
   const { token } = useParams<{ token: string }>();

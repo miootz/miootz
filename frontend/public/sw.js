@@ -83,19 +83,24 @@ self.addEventListener('notificationclick', (event) => {
     method: 'POST', credentials: 'omit',
     headers: { 'Content-Type': 'application/json', 'X-Miootz': '1' }, body: JSON.stringify({ token }),
   }).catch(() => {}) : Promise.resolve();
+  // Chat pushes always open a fresh, full-screen window (the chat dialog
+  // fills it); other notifications reuse an open window if there is one.
+  const isChat = /\/chat(\?|$)/.test(urlPath);
   event.waitUntil(Promise.all([
     reserve,
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      if (clientList.length) {
-        const client = clientList[0];
-        const winUrl = new URL(client.url);
-        if (winUrl.origin === self.location.origin) {
-          return client.navigate(urlPath).then(() => client.focus());
+    isChat
+      ? self.clients.openWindow(urlPath)
+      : self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        if (clientList.length) {
+          const client = clientList[0];
+          const winUrl = new URL(client.url);
+          if (winUrl.origin === self.location.origin) {
+            return client.navigate(urlPath).then(() => client.focus());
+          }
+          return client.focus();
         }
-        return client.focus();
-      }
-      return self.clients.openWindow(urlPath);
-    }),
+        return self.clients.openWindow(urlPath);
+      }),
   ]));
 });
 

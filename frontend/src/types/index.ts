@@ -29,7 +29,7 @@ export interface ChatMessage {
   username: string;
   message: string;
   created_at: string;
-  /** User's Pocket ID profile-picture URL. */
+  /** User's profile-picture URL. */
   avatar_url?: string | null;
   /** Hex color assigned to the user for chat bubbles. */
   username_color?: string | null;

@@ -5,7 +5,7 @@ export type Specialty = "ATT" | "MID" | "DEF" | "GK";
 
 export interface MeUser {
     id: number;
-    pocket_id_sub: string | null;
+    is_guest: boolean;
     has_passkey?: boolean;
     display_name?: string | null;
     avatar_url?: string | null;
@@ -19,7 +19,7 @@ export interface MeResponse {
     user: MeUser;
     is_admin: boolean;
     auth_groups: string[];
-    auth_mode?: "native" | "transition" | "demo";
+    auth_mode?: "native" | "demo";
 }
 
 export interface UserStats {
@@ -158,6 +158,7 @@ export type NotificationCategory =
     | "meetup_invite"
     | "waitlist"
     | "chat"
+    | "mentions"
     | "meetup_cancelled"
     | "kickoff_reminder"
     | "rating_reminder";
@@ -186,7 +187,7 @@ export async function patchNotificationPreference(
     if (!r.ok) throw new Error(await parseApiError(r));
 }
 
-/** Same-origin path or absolute URL (e.g. Pocket ID profile picture). */
+/** Same-origin path or absolute URL. */
 export function mediaUrl(path: string | null | undefined): string | undefined {
     if (!path) return undefined;
     if (path.startsWith("http://") || path.startsWith("https://")) return path;

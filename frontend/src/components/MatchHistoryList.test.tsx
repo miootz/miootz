@@ -37,7 +37,7 @@ function historyTree(meetupId = 1, token = false) {
   const noop = async () => {};
   return (
     <MemoryRouter><AuthContext.Provider value={{
-      me: { is_admin: true, auth_groups: [], user: { id: 1, is_admin: true, pocket_id_sub: "test" } },
+      me: { is_admin: true, auth_groups: [], user: { id: 1, is_admin: true, is_guest: false } },
       loading: false, error: null, tokens: token ? { accessToken: "test" } as never : null, login: noop, logout: noop,
       refresh: noop, savePosition: noop,
     }}>

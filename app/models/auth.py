@@ -77,7 +77,6 @@ class AuthChallenge(Base):
         ForeignKey("auth_links.token_hash", ondelete="CASCADE"), nullable=True
     )
     user_handle: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    legacy_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

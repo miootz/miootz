@@ -22,7 +22,7 @@ describe("AdminPlayerDetailPage", () => {
         id: 1, display_name: "Sam Vale", username: null, avatar_url: null,
         calculated_skill: 3.8, seed_skill: 0, pac: 3.25, dri: null, pas_override: 4,
         primary_specialty: "DEF", secondary_specialty: null,
-        is_admin: false, pocket_id_sub: null, has_pocket_id: true,
+        is_admin: false, is_guest: false, has_passkey: true,
       },
       stats: { games_played: 0, season_games: 0, average_rating: 0, total_ratings: 0, skill_level: 3.8 },
       history: { items: [], total: 0 },

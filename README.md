@@ -135,7 +135,7 @@ to run both hosted-style rooms locally and try them with multiple accounts.
 
 ### Production deployment
 
-For release deployments, the Pocket ID transition and server operations, see the
+For release deployments, upgrades and server operations, see the
 [deployment guide](docs/DEPLOYMENT.md).
 
 Use a Linux server with Docker Compose, a domain you control, and persistent
@@ -148,7 +148,7 @@ stacks, which share container names.
    443** for HTTPS and Let's Encrypt renewal.
 2. Copy `.env.example` to `.env` and set `APP_DOMAIN`, `API_DOMAIN`,
    `ACME_EMAIL`, `PUBLIC_APP_URL` and `TRUSTED_HOSTS`. Keep
-   `AUTH_MODE=native` for a new installation.
+   `AUTH_MODE=native`.
 3. Start the stack and create the first administrator's enrollment link.
 
    ```bash
@@ -158,11 +158,9 @@ stacks, which share container names.
 4. Open the printed link over HTTPS and register the passkey. Check Traefik
    logs if certificate issuance fails.
 
-Existing installations should follow the
-[Pocket ID transition and rollback procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id)
-before deploying v2. To retain existing Pocket ID passkeys, use the
-[offline passkey import](docs/DEPLOYMENT.md#import-existing-pocket-id-passkeys)
-and keep their original authentication hostname.
+Existing Pocket ID installations must complete migration and verify sign-in
+and recovery on v2.0.3 before upgrading to v2.1.0. See the
+[upgrade and rollback procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id).
 
 #### Stop, restart, and update
 
@@ -194,9 +192,6 @@ service images and rebuild:
 docker compose --env-file .env -f docker-compose.yml pull
 docker compose --env-file .env -f docker-compose.yml up -d --build
 ```
-
-During migration from Pocket ID, include `--profile transition` in each
-Compose command. See the [transition procedure](docs/DEPLOYMENT.md#upgrade-from-pocket-id).
 
 See [production HTTPS setup and troubleshooting](INITIAL_SETUP.md#production-https-lets-encrypt)
 for DNS, firewall, and Cloudflare proxy requirements.
@@ -259,11 +254,15 @@ Back up an existing target first. The importer commits before it reports the
 matching imported records and can replace manual edits; they do not remove
 nights or matches omitted from the workbook.
 
+If an existing account belongs to a workbook player, pass
+`--link-user 'Player Name=42'` with the exact roster name and local player ID.
+Verify the ID in the admin player URL before linking. Reruns remember the
+roster name even after a display name change.
+
 Invite each imported player from their existing player record so their passkey
 is linked to their history. For administrators use the server
 [recovery command](INITIAL_SETUP.md#starting-and-recovering-accounts) with their
-player ID. During a Pocket ID transition, the importer also
-accepts `--link-pocket-id 'PLAYER=UUID'` for a verified legacy account.
+player ID.
 
 Use `--date-correction 'YYYY-MM-DD=YYYY-MM-DD'` to correct a workbook date and
 `--admin 'PLAYER'` to grant a player administrator access explicitly. Each flag

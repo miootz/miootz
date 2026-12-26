@@ -17,6 +17,7 @@ import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin
+from app.api.display_names import ensure_unique_display_name
 from app.api.matches import _compute_timer_remaining, _is_currently_paused
 
 # slowapi limiter instance shared with main.py (bucket key: user id or client IP)
@@ -735,7 +736,7 @@ async def get_meetup_scores(meetup_id: int, db: AsyncSession = Depends(get_db)):
         select(MatchScore, User)
         .join(User, MatchScore.player_id == User.id)
         .where(MatchScore.meetup_id == meetup_id)
-        .order_by(User.sso_display_name.asc(), User.pocket_id_sub.asc())
+        .order_by(User.name.asc(), User.id.asc())
     )
     rows = result.all()
     return [
@@ -2443,11 +2444,6 @@ def _generate_claim_token() -> str:
     return secrets.token_urlsafe(24)  # ~32 chars
 
 
-def _make_guest_pocket_id_sub() -> str:
-    """Generate a synthetic pocket_id_sub for an unclaimed plus-one guest."""
-    return f"guest.{secrets.token_hex(8)}"
-
-
 @router.post("/{meetup_id}/plus-one", status_code=201)
 @limiter.limit(LIMIT_MUTATION)
 async def add_plus_one(
@@ -2506,11 +2502,12 @@ async def add_plus_one(
     if not first_name or not last_name:
         raise HTTPException(status_code=400, detail="Names are required")
 
-    # Create placeholder User with synthetic pocket_id_sub
-    guest_sub = _make_guest_pocket_id_sub()
+    guest_name = f"{first_name} {last_name}"
+    await ensure_unique_display_name(db, guest_name)
+
     guest_user = User(
-        pocket_id_sub=guest_sub,
-        sso_display_name=f"{first_name} {last_name}",
+        is_guest=True,
+        name=guest_name,
         seed_skill=float(body.skill),
         calculated_skill=float(body.skill),
     )

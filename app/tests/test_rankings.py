@@ -52,10 +52,10 @@ async def ids_for(tokens: list[str]) -> dict[str, int]:
     async with AsyncSession(engine) as db:
         rows = (
             await db.execute(
-                select(User).where(User.pocket_id_sub.in_([f"{t}-uuid" for t in tokens]))
+                select(User).where(User.username.in_([f"{t}-uuid" for t in tokens]))
             )
         ).scalars().all()
-    return {u.pocket_id_sub.replace("-uuid", ""): u.id for u in rows}
+    return {u.username.replace("-uuid", ""): u.id for u in rows}
 
 
 async def seed(ac: AsyncClient) -> dict[str, int]:

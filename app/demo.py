@@ -37,7 +37,7 @@ def configure_environment(
     enable_push: bool = False,
     simulate_invites: bool = False,
 ) -> None:
-    # Override .env's real database, Pocket ID credentials, and notification keys.
+    # Override .env's real database, and notification keys.
     os.environ.update(
         {
             "AUTH_MODE": "demo",
@@ -51,20 +51,10 @@ def configure_environment(
             "PUBLIC_APP_URL": os.environ.get(
                 "DEMO_PUBLIC_APP_URL", f"http://127.0.0.1:{frontend_port}"
             ),
-            "POCKET_ID_INTERNAL_URL": "",
-            "POCKET_ID_APP_URL": "",
-            "POCKET_ID_OIDC_ISSUER": "",
-            "POCKET_ID_OIDC_CLIENT_ID": "",
-            "POCKET_ID_STATIC_API_KEY": "",
-            "POCKET_ID_API_KEY": "",
-            "POCKET_ID_MEMBERS_GROUP_ID": "",
             "VAPID_PUBLIC_KEY": "",
             "VAPID_PRIVATE_KEY": "",
         }
     )
-
-    if simulate_invites:
-        os.environ["POCKET_ID_APP_URL"] = "https://auth.miootz.example"
 
     if enable_push:
         from base64 import urlsafe_b64encode
@@ -105,7 +95,7 @@ async def prepare(
     from app.api import middleware, users
     from app.core.database import Base, async_session, engine
     from app.demo_data import ACTORS, NAMES, SCENARIOS, seed_demo
-    from app.services import pocket_id_jwt, weather_service
+    from app.services import weather_service
     from fastapi import HTTPException
     from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
@@ -118,30 +108,13 @@ async def prepare(
         manifest = await seed_demo(db, anchor=anchor, scenario=scenario)
 
     tokens = {role: secrets.token_urlsafe(32) for role in ACTORS}
-    claims = {tokens[role]: {"sub": f"demo-{uid}"} for role, uid in ACTORS.items()}
+    accounts = {tokens[role]: uid for role, uid in ACTORS.items()}
 
-    async def validate(token):
-        return claims.get(token)
+    async def resolve_demo_user(db, token):
+        from app.models.user import User
 
-    async def get_user(sub):
-        if not sub.startswith("demo-") or not sub.removeprefix("demo-").isdigit():
-            return None
-        try:
-            uid = int(sub.removeprefix("demo-"))
-        except ValueError:
-            return None
-        if not 1 <= uid <= len(NAMES):
-            return None
-        groups = ["admins", "members"] if uid == 1 else ["members"]
-        return {
-            "id": sub,
-            "displayName": NAMES[uid - 1],
-            "username": NAMES[uid - 1].lower().replace(" ", "."),
-            "userGroups": [{"name": group} for group in groups],
-        }
-
-    async def no_jwks():
-        return {"keys": []}
+        uid = accounts.get(token)
+        return await db.get(User, uid) if uid else None
 
     async def sample_weather(*args, **kwargs):
         return {"temp_c": 22, "weather_code": 1, "label": "Mainly clear"}
@@ -159,10 +132,7 @@ async def prepare(
             "/demo/push"
         }
 
-    middleware.validate_pocket_id_token = validate
-    middleware.get_user_by_id = get_user
-    middleware._background_sync_sso = lambda *_: None
-    pocket_id_jwt._fetch_jwks = no_jwks
+    middleware.resolve_demo_user = resolve_demo_user
     weather_service.fetch_forecast = sample_weather
     weather_service.fetch_current = sample_weather
 
@@ -475,7 +445,7 @@ def main() -> None:
     parser.add_argument(
         "--simulate-invites",
         action="store_true",
-        help="Record the real admin UI with simulated Pocket ID responses and nonfunctional .example links.",
+        help="Record the real admin UI with simulated invites and nonfunctional .example links.",
     )
     parser.add_argument(
         "--https",

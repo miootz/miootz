@@ -1,19 +1,10 @@
-"""Offline bootstrap, migration status and emergency recovery for Miootz."""
+"""Offline bootstrap, enrollment status and emergency recovery for Miootz."""
 
 import argparse
 import asyncio
 
 
 async def run(args: argparse.Namespace) -> None:
-    if args.command == "import-passkeys":
-        from app.services.passkey_import import ImportProblem, import_passkeys
-
-        try:
-            await import_passkeys(args.source, args.source_rp_id, args.dry_run)
-        except ImportProblem as exc:
-            raise SystemExit(f"Passkey import failed: {exc}") from exc
-        return
-
     from sqlalchemy import select, text
 
     from app.api.main import app  # noqa: F401 — register all ORM models
@@ -39,26 +30,21 @@ async def run(args: argparse.Namespace) -> None:
             pending = [
                 u
                 for u in users
-                if not u.has_passkey
-                and (
-                    u.is_admin
-                    or (u.pocket_id_sub and not u.pocket_id_sub.startswith("guest."))
-                )
+                if not u.has_passkey and not u.is_guest
             ]
             print(
                 f"Enrolled: {sum(u.has_passkey for u in users)} "
                 f"(admins: {sum(u.has_passkey and u.is_admin for u in users)})"
             )
-            print(f"Pending migration: {len(pending)}")
+            print(f"Pending enrollment: {len(pending)}")
             for user in pending:
-                admin = user.is_admin or "admins" in (user.sso_groups or [])
-                print(f"Player {user.id}" + (" (admin)" if admin else ""))
+                print(f"Player {user.id}" + (" (admin)" if user.is_admin else ""))
             return
         user = await db.get(User, args.user_id) if args.user_id is not None else None
         if args.user_id is not None and (
             not user
             or user.disabled_at
-            or (user.pocket_id_sub or "").startswith("guest.")
+            or user.is_guest
         ):
             raise SystemExit("Choose an existing active player ID.")
         if args.command == "bootstrap":
@@ -75,7 +61,7 @@ async def run(args: argparse.Namespace) -> None:
                     raise SystemExit(
                         "Supply --name (1–160 characters) or --user-id ID."
                     )
-                user = User(sso_display_name=name)
+                user = User(name=name)
                 db.add(user)
             user.is_admin = True
             await db.flush()
@@ -100,23 +86,6 @@ def main():
     identity.add_argument("--user-id", type=int)
     commands.add_parser("recover").add_argument("--user-id", type=int, required=True)
     commands.add_parser("status")
-    importer = commands.add_parser(
-        "import-passkeys",
-        help="Import passkeys from a stopped Pocket ID SQLite database",
-    )
-    importer.add_argument(
-        "--source", required=True, help="Pocket ID SQLite database file"
-    )
-    importer.add_argument(
-        "--source-rp-id", required=True, help="Pocket ID's WebAuthn RP ID"
-    )
-    mode = importer.add_mutually_exclusive_group(required=True)
-    mode.add_argument(
-        "--dry-run", action="store_true", help="Check without changing either database"
-    )
-    mode.add_argument(
-        "--apply", action="store_true", help="Apply the import atomically"
-    )
     asyncio.run(run(parser.parse_args()))
 
 

@@ -35,10 +35,10 @@ async def client() -> AsyncClient:
 
 
 async def create_test_user(
-    db: AsyncSession, display_name: str, pocket_id_sub: str, is_admin: bool = False
+    db: AsyncSession, display_name: str, username: str, is_admin: bool = False
 ) -> User:
     user = User(
-        pocket_id_sub=pocket_id_sub, sso_display_name=display_name, is_admin=is_admin
+        username=username, name=display_name, is_admin=is_admin
     )
     db.add(user)
     await db.commit()

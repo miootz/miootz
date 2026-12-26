@@ -19,10 +19,10 @@ async def test_team_rosters_use_selected_rating_and_carry_attributes():
             await conn.run_sync(Base.metadata.create_all)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             users = [
-                User(id=1, sso_display_name="A", seed_skill=0, calculated_skill=4, pac=4),
-                User(id=2, sso_display_name="B", seed_skill=2, calculated_skill=3, dri=4),
-                User(id=3, sso_display_name="C", seed_skill=5, calculated_skill=1),
-                User(id=4, sso_display_name="D", seed_skill=None, calculated_skill=2),
+                User(id=1, name="A", seed_skill=0, calculated_skill=4, pac=4),
+                User(id=2, name="B", seed_skill=2, calculated_skill=3, dri=4),
+                User(id=3, name="C", seed_skill=5, calculated_skill=1),
+                User(id=4, name="D", seed_skill=None, calculated_skill=2),
             ]
             meetup = Meetup(id=1, start_time=datetime(2026, 11, 19), location="Pitch")
             settings = RatingSettings(id=1, computed_scores=True, peer_rating_mode="everyone")

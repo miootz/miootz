@@ -42,7 +42,7 @@ async def match_history(db, monkeypatch):
         player_attributes, "utc_now", lambda: datetime(2026, 4, 1, tzinfo=UTC)
     )
     alice, bob, opponent, excluded, previous = [
-        User(sso_display_name=name)
+        User(name=name)
         for name in ("Alice", "Bob", "Opponent", "Excluded", "Previous")
     ]
     kickoff = datetime(2026, 1, 1, 18)

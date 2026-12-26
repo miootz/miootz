@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useMatch, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { patchMyProfile, type MeResponse } from '../api/meApi';
 import { apiBase } from '../api/client';
 import { roomPath, roomStorageKey } from '../utils/demoRoom';
@@ -8,37 +8,10 @@ import { cacheGet, cachePut, clearCachedData } from '../offline/db';
 import { CACHE_PROFILE_ME } from '../offline/cacheKeys';
 import { consumeReturnPath } from './returnPath';
 import { AuthContext, type AuthState } from './auth-context';
-import type { OidcTokens } from './pocketIdOidc';
-import { authorize, handleCallback, logout as oidcLogout, refreshTokens } from './pocketIdOidc';
 import { processOutbox } from '../offline/outbox';
-import { getMigrationNonce, nativeLogout, signInWithPasskey } from './nativePasskeys';
+import { nativeLogout, signInWithPasskey } from './nativePasskeys';
 
 const SESSION_REJECTED = 'Miootz could not verify this sign-in. Please sign in again.';
-const REFRESH_BUFFER_MS = 60_000;
-
-function loadTokens(): OidcTokens | null {
-  try {
-    const raw = localStorage.getItem(roomStorageKey('miootz_tokens'));
-    return raw ? JSON.parse(raw) as OidcTokens : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveTokens(tokens: OidcTokens): void {
-  localStorage.setItem(roomStorageKey('miootz_tokens'), JSON.stringify(tokens));
-  if (tokens.idToken) localStorage.setItem(roomStorageKey('miootz_id_token'), tokens.idToken);
-}
-
-function clearTokens(): void {
-  localStorage.removeItem(roomStorageKey('miootz_tokens'));
-  localStorage.removeItem(roomStorageKey('miootz_id_token'));
-}
-
-export function authHeaders(tokens: OidcTokens | null): Record<string, string> {
-  return tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {};
-}
-
 async function prepareUserCache(userId: number): Promise<void> {
   const ownerKey = roomStorageKey('miootz_cache_owner');
   if (localStorage.getItem(ownerKey) !== String(userId)) {
@@ -49,24 +22,28 @@ async function prepareUserCache(userId: number): Promise<void> {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
+  const [tokens, setTokens] = useState<{ accessToken: string } | null>(() => {
+    if (import.meta.env.VITE_DEMO !== '1') {
+      localStorage.removeItem(roomStorageKey('miootz_tokens'));
+      localStorage.removeItem(roomStorageKey('miootz_id_token'));
+      return null;
+    }
+    try {
+      const raw = localStorage.getItem(roomStorageKey('miootz_tokens'));
+      return raw ? JSON.parse(raw) as { accessToken: string } : null;
+    } catch { return null; }
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tokens, setTokens] = useState<OidcTokens | null>(null);
-  const [authMode, setAuthMode] = useState<'native' | 'transition' | 'demo'>(
-    import.meta.env.VITE_DEMO === '1' ? 'demo' : 'native',
-  );
-  const isCallback = useMatch('/auth/callback') !== null;
+  const authMode: 'demo' | 'native' = import.meta.env.VITE_DEMO === '1' ? 'demo' : 'native';
   const navigate = useNavigate();
   const initialized = useRef(false);
-  const refreshTimer = useRef<number | null>(null);
-  const refreshInFlight = useRef<Promise<OidcTokens | null> | null>(null);
-  const tryRefreshRef = useRef<((tokens: OidcTokens) => Promise<OidcTokens | null>) | null>(null);
 
-  const fetchMeWithAuth = useCallback(async (current: OidcTokens | null): Promise<MeResponse | null> => {
+  const fetchMeWithAuth = useCallback(async (): Promise<MeResponse | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8_000);
     const response = await fetch(`${apiBase()}/me`, {
-      headers: { Accept: 'application/json', ...authHeaders(current) },
+      headers: { Accept: 'application/json', ...(tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {}) },
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
     if (response.status === 401) return null;
@@ -75,39 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(body.detail || `HTTP ${response.status}`);
     }
     return response.json() as Promise<MeResponse>;
-  }, []);
-
-  const scheduleRefresh = useCallback((current: OidcTokens) => {
-    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-    const delay = Math.max(current.expiresAt - Date.now() - REFRESH_BUFFER_MS, 5_000);
-    refreshTimer.current = window.setTimeout(() => void tryRefreshRef.current?.(current), delay);
-  }, []);
-
-  const tryRefreshTokens = useCallback(async (old: OidcTokens): Promise<OidcTokens | null> => {
-    if (refreshInFlight.current) return refreshInFlight.current;
-    const pending = (async () => {
-      try {
-        const updated = await refreshTokens(old.refreshToken);
-        setTokens(updated);
-        saveTokens(updated);
-        scheduleRefresh(updated);
-        return updated;
-      } catch {
-        clearTokens();
-        setTokens(null);
-        return null;
-      } finally {
-        refreshInFlight.current = null;
-      }
-    })();
-    refreshInFlight.current = pending;
-    return pending;
-  }, [scheduleRefresh]);
-  tryRefreshRef.current = tryRefreshTokens;
-
-  useEffect(() => () => {
-    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-  }, []);
+  }, [tokens]);
 
   useEffect(() => {
     if (!me || !tokens?.accessToken) return;
@@ -133,8 +78,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const expired = () => {
-      clearTokens();
       setTokens(null);
+      if (import.meta.env.VITE_DEMO === '1') localStorage.removeItem(roomStorageKey('miootz_tokens'));
       setMe(null);
       setError('Your session expired. Please sign in again.');
       void clearCachedData().catch(() => {});
@@ -156,9 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     setLoading(true);
     try {
-      let current = tokens;
-      if (current && Date.now() >= current.expiresAt) current = await tryRefreshTokens(current);
-      const data = await fetchMeWithAuth(current);
+      const data = await fetchMeWithAuth();
       if (data) {
         await prepareUserCache(data.user.id);
       } else {
@@ -178,14 +121,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [tokens, fetchMeWithAuth, tryRefreshTokens]);
+  }, [fetchMeWithAuth]);
 
   const activateNative = useCallback(async () => {
-    clearTokens();
-    sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
-    setTokens(null);
-    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-    const data = await fetchMeWithAuth(null);
+    const data = await fetchMeWithAuth();
     if (!data) throw new Error(SESSION_REJECTED);
     await prepareUserCache(data.user.id);
     setMe(data);
@@ -207,27 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [activateNative, navigate]);
 
-  const loginLegacy = useCallback(async () => {
-    setError(null);
-    try {
-      const { nonce } = await getMigrationNonce();
-      const returnKey = roomStorageKey('miootz_return_path');
-      if (!sessionStorage.getItem(returnKey)) {
-        sessionStorage.setItem(returnKey, window.location.pathname + window.location.search + window.location.hash);
-      }
-      sessionStorage.setItem(roomStorageKey('miootz_migration_ready'), '1');
-      await authorize(nonce);
-    } catch (e) {
-      sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
-      setError(e instanceof Error ? e.message : 'Failed to start sign-in');
-    }
-  }, []);
-
   const logout = useCallback(async () => {
-    const currentTokens = tokens;
-    if (currentTokens && import.meta.env.VITE_DEMO !== '1') {
-      await oidcLogout();
-    } else if (import.meta.env.VITE_DEMO !== '1') {
+    if (import.meta.env.VITE_DEMO !== '1') {
       let pushEndpoint: string | undefined;
       try {
         const registration = await navigator.serviceWorker?.getRegistration();
@@ -237,69 +157,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       await nativeLogout(pushEndpoint);
     }
-    clearTokens();
+    if (import.meta.env.VITE_DEMO === '1') localStorage.removeItem(roomStorageKey('miootz_tokens'));
     setTokens(null);
     setMe(null);
     setError(null);
     await clearCachedData().catch(() => {});
     localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
     if (import.meta.env.VITE_DEMO === '1') window.location.replace(roomPath('/api/demo'));
-  }, [tokens]);
+  }, []);
 
   useEffect(() => {
     if (initialized.current) return;
     initialized.current = true;
     const init = async () => {
-      let initialMode: 'native' | 'transition' | 'demo' = import.meta.env.VITE_DEMO === '1' ? 'demo' : 'native';
-      if (import.meta.env.VITE_DEMO !== '1') {
-        try {
-          const config = await fetch(`${apiBase()}/auth/config`, { headers: { Accept: 'application/json' } });
-          if (config.ok) {
-            const body = await config.json() as { auth_mode?: 'native' | 'transition' | 'demo' };
-            if (body.auth_mode) {
-              initialMode = body.auth_mode;
-              setAuthMode(body.auth_mode);
-              if (body.auth_mode === 'native') {
-                clearTokens();
-                sessionStorage.removeItem(roomStorageKey('miootz_migration_ready'));
-              }
-            }
-          }
-        } catch { /* The session request reports connectivity errors. */ }
-      }
-      if (isCallback && initialMode !== 'transition') {
-        setLoading(false);
-        void navigate('/', { replace: true });
-        return;
-      }
-      if (isCallback) {
-        try {
-          const newTokens = await handleCallback();
-          const data = await fetchMeWithAuth(newTokens);
-          if (!data) throw new Error(SESSION_REJECTED);
-          await prepareUserCache(data.user.id);
-          saveTokens(newTokens);
-          setTokens(newTokens);
-          setMe(data);
-          scheduleRefresh(newTokens);
-          void navigate(consumeReturnPath(), { replace: true });
-        } catch (e) {
-          setError(e instanceof Error ? e.message : 'Authentication failed');
-          setMe(null);
-        } finally {
-          setLoading(false);
-        }
-        return;
-      }
-
       try {
-        let stored = loadTokens();
-        if (stored && Date.now() >= stored.expiresAt) stored = await tryRefreshTokens(stored);
-        if (stored) {
-          setTokens(stored);
-          scheduleRefresh(stored);
-        }
-        const data = await fetchMeWithAuth(stored);
+        const data = await fetchMeWithAuth();
         if (data) await prepareUserCache(data.user.id);
         setMe(data);
         if (!data) {
@@ -309,10 +181,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (pending?.startsWith('/welcome#t=')) void navigate(pending, { replace: true });
         }
         if (!data) {
-          if (stored) {
-            clearTokens();
-            setTokens(null);
-          }
           await clearCachedData().catch(() => {});
           localStorage.removeItem(roomStorageKey('miootz_cache_owner'));
         }
@@ -329,11 +197,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
     void init();
-  }, [isCallback, navigate, fetchMeWithAuth, tryRefreshTokens, scheduleRefresh]);
+  }, [navigate, fetchMeWithAuth]);
 
   const value = useMemo(
-    () => ({ me, loading, error, tokens, authMode, refresh, savePosition, login, loginLegacy, activateNative, logout }),
-    [me, loading, error, tokens, authMode, refresh, savePosition, login, loginLegacy, activateNative, logout],
+    () => ({ me, loading, error, tokens, authMode, refresh, savePosition, login, activateNative, logout }),
+    [me, loading, error, tokens, authMode, refresh, savePosition, login, activateNative, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -56,17 +56,25 @@ uv run python -m app.demo --scenario full
 
 Open [the demo account menu](http://127.0.0.1:5180/api/demo). Select an account; no passkey is needed. Both servers bind to `127.0.0.1`. The API uses port 8010 and the frontend uses 5180, leaving the normal development ports free. Override with `--api-port` and `--frontend-port` if needed.
 
-Stop with Ctrl+C. Selecting an account resets the selected scenario to its initial state. Each run creates a fresh temporary SQLite database; it never seeds or resets `data/miootz.db`, Pocket ID, or any existing account. The temporary database is removed on normal shutdown. The account menu is available only in this separate demo entrypoint, not in the production application.
+Stop with Ctrl+C. Selecting an account resets the selected scenario to its initial state. Each run creates a fresh temporary SQLite database; it never seeds or resets `data/miootz.db` or any existing account. The temporary database is removed on normal shutdown. The account menu is available only in this separate demo entrypoint, not in the production application.
 
 ## In a container
 
-The same two rooms run in a self-contained stack behind the dev stack's Traefik + mkcert TLS (no Pocket ID):
+The HTTPS demo uses its own Compose project and proxy with the local mkcert
+certificate. It can run alongside the dev stack on the same host.
 
 ```sh
 docker compose --env-file .env.dev -f docker-compose.demo.yml up -d --build
 ```
 
-App: [https://app.miootz.local:8443](https://app.miootz.local:8443) — room picker at `/api/demo`. Each room has its own account chooser (`/squad/api/demo`, `/matchday/api/demo`); the rooms share the app host and the frontend. `DEMO_TRUSTED_HOSTS` lets the API trust the proxy `Host` header (defaults keep the loopback behavior). It is mutually exclusive with the dev stack: both own `:8443`. `docker compose down` (same flags) stops the stack; restarting a room's API resets that room.
+Open [the demo](https://app.miootz.local:8444/) or go directly to the room picker
+at `/api/demo`. The two account choosers are at `/squad/api/demo` and
+`/matchday/api/demo`. Use the host configured as `APP_DOMAIN` in `.env.dev`.
+
+The demo binds to loopback on ports 8444 (HTTPS) and 8082 (Traefik dashboard).
+Set `DEMO_HTTPS_PORT` or `DEMO_DASHBOARD_PORT` if either port is in use. Run
+`docker compose down` with the same flags to stop the demo. Restarting a room's
+API resets that room.
 
 ## Local scenarios
 

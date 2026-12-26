@@ -307,8 +307,8 @@ export function PlayerApp() {
           <div className="mx-auto max-w-6xl px-4 pt-4">
             {me && (
               <OnboardingCard
-                key={me.user.pocket_id_sub ?? String(me.user.id)}
-                userId={me.user.pocket_id_sub ?? String(me.user.id)}
+                key={String(me.user.id)}
+                userId={String(me.user.id)}
               />
             )}
           </div>

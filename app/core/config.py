@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    AUTH_MODE: Literal["native", "transition", "demo"] = "native"
+    AUTH_MODE: Literal["native", "demo"] = "native"
     PROJECT_NAME: str = "Miootz API"
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/miootz.db"
     #: Separate SQLite database for the audit log (pruned independently of game data)
@@ -40,24 +40,6 @@ class Settings(BaseSettings):
     # APScheduler default timezone (per-rule recurrence jobs use their own announce_timezone)
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_TIMEZONE: str = "UTC"
-
-    # --- Pocket ID OIDC ---
-    #: Pocket ID OIDC issuer URL (e.g. https://auth.miootz.local)
-    POCKET_ID_OIDC_ISSUER: str = ""
-    #: OIDC client ID registered in Pocket ID (e.g. miootz-app)
-    POCKET_ID_OIDC_CLIENT_ID: str = ""
-
-    # --- Pocket ID admin API (for signup tokens) ---
-    #: Internal URL for Pocket ID (Docker: http://pocket-id:1411)
-    POCKET_ID_INTERNAL_URL: str = ""
-    #: Public URL for Pocket ID (e.g. https://auth.miootz.local)
-    POCKET_ID_APP_URL: str = ""
-    #: Static API key for Pocket ID (set via STATIC_API_KEY env var in Pocket ID)
-    POCKET_ID_STATIC_API_KEY: str = ""
-    #: Admin API key for Pocket ID (JWT-based, optional — falls back to STATIC_API_KEY)
-    POCKET_ID_API_KEY: str = ""
-    #: Pocket ID group UUID for the "members" group (assigned to new signups)
-    POCKET_ID_MEMBERS_GROUP_ID: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
