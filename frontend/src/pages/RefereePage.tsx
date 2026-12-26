@@ -589,6 +589,14 @@ export function RefereePage() {
       .catch(() => {});
   }, [sid]);
 
+  // Automatically trigger team selection when arriving from the MeetupDetails page
+  useEffect(() => {
+    const action = searchParams.get("action");
+    if (action === "start-match" && !isNaN(sid)) {
+      setSelectingTeams(true);
+    }
+  }, [searchParams, sid]);
+
   const stewardEvents = useRef({ applyEvent, refreshGoals, matchId: currentMatch?.id });
   useEffect(() => {
     stewardEvents.current = { applyEvent, refreshGoals, matchId: currentMatch?.id };

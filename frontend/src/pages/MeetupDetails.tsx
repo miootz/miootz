@@ -4,6 +4,7 @@ import {
 	Hourglass,
 	MapPin,
 	PartyPopper,
+	Plus,
 	Share,
 	Trophy,
 	Shield,
@@ -519,6 +520,13 @@ function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin, isConfirmedAttend
 			{matches.filter((match) => match.status !== "completed").map((match) => (
 				<LiveMatchBanner key={match.id} meetupId={meetupId} matchId={match.id} />
 			))}
+			{(isAdmin || isConfirmedAttendee) && matches.filter((match) => match.status !== "completed").length === 0 && (
+				<Link to={`/meetup-matches/${meetupId}?action=start-match`}
+					className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 border border-dashed border-line text-ink-dim text-sm font-medium hover:bg-raised hover:text-ink active:scale-[0.99] transition-colors">
+					<Plus className="w-4 h-4" />
+					Start a new match
+				</Link>
+			)}
 		</>
 	);
 }
