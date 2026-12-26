@@ -22,6 +22,9 @@ import {
 	adminGrantWeatherHero,
 	adminRemoveWeatherHero,
 	adminUpdateUser,
+	adminGetAvailableWeatherHeroAwards,
+	adminGrantGlobalWeatherHero,
+	adminRemoveGlobalWeatherHero,
 	type AdminUserUpdate,
 	type PlayerHistory,
 	type PlayerHistoryRow,
@@ -135,6 +138,50 @@ export function AdminPlayerDetailPage() {
 
 	// Weather Hero per-meetup management
 	const [awardBusy, setAwardBusy] = useState<number | null>(null);
+	
+	// Global Weather Hero management
+	const [availableAwards, setAvailableAwards] = useState<number | null>(null);
+	const [globalAwardBusy, setGlobalAwardBusy] = useState(false);
+
+	const loadAvailableAwards = useCallback(async () => {
+		if (Number.isNaN(id)) return;
+		try {
+			const res = await adminGetAvailableWeatherHeroAwards(id);
+			setAvailableAwards(res.available);
+		} catch {
+			setAvailableAwards(null);
+		}
+	}, [id]);
+
+	async function handleGlobalGrant() {
+		if (globalAwardBusy || Number.isNaN(id)) return;
+		setGlobalAwardBusy(true);
+		try {
+			if (authMode !== "demo") await signInWithPasskey();
+			await adminGrantGlobalWeatherHero(id);
+			showToast("Global Weather Hero award granted.", "success");
+			await loadAvailableAwards();
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Grant failed", "error");
+		} finally {
+			setGlobalAwardBusy(false);
+		}
+	}
+
+	async function handleGlobalRemove() {
+		if (globalAwardBusy || Number.isNaN(id)) return;
+		setGlobalAwardBusy(true);
+		try {
+			if (authMode !== "demo") await signInWithPasskey();
+			await adminRemoveGlobalWeatherHero(id);
+			showToast("Global Weather Hero award removed.", "success");
+			await loadAvailableAwards();
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Remove failed", "error");
+		} finally {
+			setGlobalAwardBusy(false);
+		}
+	}
 
 	async function toggleWeatherHero(row: PlayerHistoryRow) {
 		if (awardBusy != null) return;
@@ -206,7 +253,8 @@ export function AdminPlayerDetailPage() {
 		setHistoryPage(1);
 		void load(1);
 		void loadBreakdown();
-	}, [load, loadBreakdown]);
+		void loadAvailableAwards();
+	}, [load, loadBreakdown, loadAvailableAwards]);
 
 	async function saveProfile() {
 		setSaving(true);
@@ -684,6 +732,45 @@ export function AdminPlayerDetailPage() {
 				</div>
 			</section>
 
+			{/* Weather Hero global management */}
+			<section className="border border-line bg-panel p-4 sm:p-6 space-y-4">
+				<h2 className="text-base sm:text-lg font-semibold text-ink">
+					Weather Hero awards
+				</h2>
+				
+				{availableAwards !== null ? (
+					<div className="space-y-3">
+						<p className="text-sm text-ink-dim">
+							Available awards: <span className="font-semibold text-ink">{availableAwards}</span>
+						</p>
+						
+						<div className="flex items-center gap-3">
+							<button
+								type="button"
+								disabled={globalAwardBusy || availableAwards <= 0}
+								onClick={() => void handleGlobalRemove()}
+								className="inline-flex items-center gap-2 border border-line px-4 py-2 text-sm text-ink hover:bg-raised disabled:opacity-50"
+							>
+								<XCircle className="h-4 w-4" aria-hidden />
+								Remove award
+							</button>
+							
+							<button
+								type="button"
+								disabled={globalAwardBusy}
+								onClick={() => void handleGlobalGrant()}
+								className="inline-flex items-center gap-2 border border-live/40 px-4 py-2 text-sm text-live hover:bg-live/10 disabled:opacity-50"
+							>
+								<Trophy className="h-4 w-4" aria-hidden />
+								Grant award
+							</button>
+						</div>
+					</div>
+				) : (
+					<p className="text-sm text-ink-dim">Loading award status…</p>
+				)}
+			</section>
+
 			{/* Attendance history */}
 			<section className="border border-line bg-panel p-4 sm:p-6 space-y-4">
 				<h2 className="text-base sm:text-lg font-semibold text-ink">
@@ -855,9 +942,7 @@ export function AdminPlayerDetailPage() {
 										<div className="mt-2">
 											{wh.used ? (
 												<span className="text-xs text-ink-faint">Weather Hero: redeemed</span>
-											) : wh.tombstoned ? (
-												<span className="text-xs text-ink-faint">Weather Hero: removed</span>
-											) : wh.granted ? (
+											) : wh.granted && !wh.tombstoned ? (
 												<button
 													type="button"
 													disabled={awardBusy === row.meetup_id}

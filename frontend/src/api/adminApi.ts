@@ -436,6 +436,27 @@ export async function adminRemoveWeatherHero(
   return jsonOrThrow(r);
 }
 
+export async function adminGetAvailableWeatherHeroAwards(
+  userId: number
+): Promise<{ available: number }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/available`);
+  return jsonOrThrow(r);
+}
+
+export async function adminGrantGlobalWeatherHero(
+  userId: number
+): Promise<{ granted: boolean }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/global`, { method: 'POST' });
+  return jsonOrThrow(r);
+}
+
+export async function adminRemoveGlobalWeatherHero(
+  userId: number
+): Promise<{ removed: boolean }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/global`, { method: 'DELETE' });
+  return jsonOrThrow(r);
+}
+
 export type AdminInviteRow = {
   user_id: number;
   display_name: string;

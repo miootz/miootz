@@ -957,3 +957,77 @@ async def admin_delete_user(
         f"Deleted user '{del_name}' from the app",
     )
     return {"message": "User deleted successfully"}
+
+
+@router.get("/{user_id}/weather-hero/available")
+async def get_available_weather_hero_awards(
+    user_id: int,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Get the count of available (unused, non-tombstoned) Weather Hero awards for a user."""
+    result = await db.execute(
+        select(func.count(WeatherHeroAward.id)).where(
+            WeatherHeroAward.user_id == user_id,
+            WeatherHeroAward.used_at.is_(None),
+            WeatherHeroAward.admin_removed_at.is_(None),
+        )
+    )
+    count = result.scalar() or 0
+    return {"available": count}
+
+
+@router.post("/{user_id}/weather-hero/global")
+async def grant_global_weather_hero(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Grant a global Weather Hero award to a user (not tied to any meetup)."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    db.add(WeatherHeroAward(user_id=user_id, granted_meetup_id=None))
+    await db.commit()
+    
+    log_action(
+        request,
+        "user",
+        "award.weather_hero_granted_global",
+        f"Granted global Weather Hero award to {user.display_name}",
+    )
+    return {"granted": True}
+
+
+@router.delete("/{user_id}/weather-hero/global")
+async def remove_global_weather_hero(
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Remove a global Weather Hero award from a user (not tied to any meetup)."""
+    result = await db.execute(
+        select(WeatherHeroAward).where(
+            WeatherHeroAward.user_id == user_id,
+            WeatherHeroAward.granted_meetup_id.is_(None),
+            WeatherHeroAward.used_at.is_(None),
+            WeatherHeroAward.admin_removed_at.is_(None),
+        ).limit(1)
+    )
+    award = result.scalars().first()
+    if not award:
+        raise HTTPException(status_code=404, detail="No available global Weather Hero award found")
+    
+    award.admin_removed_at = datetime.utcnow()
+    await db.commit()
+    
+    log_action(
+        request,
+        "user",
+        "award.weather_hero_removed_global",
+        f"Removed global Weather Hero award from {user.display_name}",
+    )
+    return {"removed": True}
