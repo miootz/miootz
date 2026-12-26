@@ -471,7 +471,7 @@ function MeetupAttendanceActions({
 	);
 }
 
-function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin }: { meetupId: number; hasPitchCapacity: boolean; isAdmin: boolean }) {
+function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin, isConfirmedAttendee }: { meetupId: number; hasPitchCapacity: boolean; isAdmin: boolean; isConfirmedAttendee: boolean }) {
 	const { tokens } = useAuth();
 	const [snapshot, setSnapshot] = useState<{ meetupId: number; matches: MatchSummary[]; twoPitch: boolean }>();
 	useEffect(() => {
@@ -507,7 +507,7 @@ function LiveMatchBoard({ meetupId, hasPitchCapacity, isAdmin }: { meetupId: num
 			<h2 className="text-lg font-bold text-ink flex items-center gap-2">
 				<Trophy className="h-5 w-5 text-ink-dim" aria-hidden />
 				Matches
-				{isAdmin && !showPitches && (
+				{(isAdmin || isConfirmedAttendee) && !showPitches && (
 					<Link to={`/meetup-matches/${meetupId}`}
 						className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-line text-ink-dim hover:bg-raised hover:text-ink">
 						<Shield size={13} />
@@ -554,7 +554,7 @@ export const MeetupDetails: React.FC<MeetupDetailsProps> = ({
 				{/* 1. Match results — from T-15 min, in place of attendance */}
 				{resultsMode && !isNaN(meetupIdNum) && (
 					<section className="space-y-3">
-						<LiveMatchBoard meetupId={meetupIdNum} hasPitchCapacity={hasPitchCapacity} isAdmin={me?.is_admin === true} />
+						<LiveMatchBoard meetupId={meetupIdNum} hasPitchCapacity={hasPitchCapacity} isAdmin={me?.is_admin === true} isConfirmedAttendee={meetup.myAttendance === 'confirmed'} />
 						<MatchHistoryList
 							meetupId={meetupIdNum}
 							editable
