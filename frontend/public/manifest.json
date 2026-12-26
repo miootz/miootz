@@ -3,7 +3,7 @@
   "name": "Miootz Team Generator",
   "description": "Organize football meetups, teams, and player invites.",
   "categories": ["sports", "productivity"],
-  "orientation": "any",
+  "orientation": "portrait",
   "prefer_related_applications": false,
   "icons": [
     {

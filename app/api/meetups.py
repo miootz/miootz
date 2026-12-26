@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin
+from app.api.deps import PRESENCE_HEAD_MINUTES, require_admin, require_admin_or_present_member
 from app.api.display_names import ensure_unique_display_name
 from app.api.matches import _compute_timer_remaining, _is_currently_paused
 
@@ -833,7 +833,7 @@ async def reshuffle_meetup_teams(
     request: Request,
     body: TeamsReshuffleBody | None = None,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Reshuffle teams.
 
@@ -941,7 +941,7 @@ async def adjust_meetup_teams(
     body: TeamsAdjustBody,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Expand or contract teams, auto-promoting/returning waitlisted players.
 
@@ -991,7 +991,7 @@ async def reshape_meetup_teams(
     body: TeamsReshapeBody,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_admin),
+    _: User = Depends(require_admin_or_present_member),
 ):
     """Set signup capacity and reshape teams while preserving match history."""
     await db.execute(text("BEGIN IMMEDIATE"))
@@ -1594,6 +1594,21 @@ async def grant_weather_hero(
         .scalars()
         .all()
     )
+    # Players the admin individually removed keep their tombstone: bulk
+    # grant must not hand the award back to them.
+    tombstoned = set(
+        (
+            await db.execute(
+                select(WeatherHeroAward.user_id).where(
+                    WeatherHeroAward.granted_meetup_id == meetup_id,
+                    WeatherHeroAward.admin_removed_at.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    already |= tombstoned
     confirmed = (
         (
             await db.execute(
@@ -1653,6 +1668,9 @@ async def undo_weather_hero(
         delete(WeatherHeroAward).where(
             WeatherHeroAward.granted_meetup_id == meetup_id,
             WeatherHeroAward.used_at.is_(None),
+            # Tombstoned removals survive: bulk undo must not resurrect an
+            # award the admin explicitly took away.
+            WeatherHeroAward.admin_removed_at.is_(None),
         )
     )
     revoked = result.rowcount
@@ -1668,6 +1686,90 @@ async def undo_weather_hero(
         meetup_id=meetup_id,
     )
     return {"revoked": revoked}
+
+
+@router.post("/{meetup_id}/awards/weather-hero/user/{user_id}")
+async def grant_weather_hero_to_user(
+    meetup_id: int,
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Award Weather Hero to one specific player for this meetup (admin)."""
+    meetup = await db.get(Meetup, meetup_id)
+    if not meetup:
+        raise HTTPException(status_code=404, detail="Meetup not found")
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Player not found")
+    existing = (
+        await db.execute(
+            select(WeatherHeroAward).where(
+                WeatherHeroAward.user_id == user_id,
+                WeatherHeroAward.granted_meetup_id == meetup_id,
+                WeatherHeroAward.used_at.is_(None),
+            )
+        )
+    ).scalars().first()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409, detail="This player already holds an unused award for this meetup."
+        )
+    db.add(WeatherHeroAward(user_id=user_id, granted_meetup_id=meetup_id))
+    rev = await bump_meetup_revision(db, meetup_id)
+    await db.commit()
+    if rev is not None:
+        await notify_meetup_data_changed(meetup_id, rev)
+    log_action(
+        request,
+        "attendance",
+        "award.weather_hero_granted_single",
+        f"Granted Weather Hero to {user.display_name}",
+        meetup_id=meetup_id,
+    )
+    return {"granted": True}
+
+
+@router.delete("/{meetup_id}/awards/weather-hero/user/{user_id}")
+async def remove_weather_hero_from_user(
+    meetup_id: int,
+    user_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """Remove a player's unused Weather Hero award for this meetup (admin).
+
+    The removal is tombstoned so bulk grant/undo cannot hand it back.
+    """
+    meetup = await db.get(Meetup, meetup_id)
+    if not meetup:
+        raise HTTPException(status_code=404, detail="Meetup not found")
+    rows = (
+        await db.execute(
+            select(WeatherHeroAward).where(
+                WeatherHeroAward.user_id == user_id,
+                WeatherHeroAward.granted_meetup_id == meetup_id,
+                WeatherHeroAward.used_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    now = utcnow()
+    for row in rows:
+        row.admin_removed_at = now
+    rev = await bump_meetup_revision(db, meetup_id)
+    await db.commit()
+    if rev is not None:
+        await notify_meetup_data_changed(meetup_id, rev)
+    log_action(
+        request,
+        "attendance",
+        "award.weather_hero_removed_single",
+        f"Removed Weather Hero from a player ({len(rows)} award(s) tombstoned)",
+        meetup_id=meetup_id,
+    )
+    return {"removed": len(rows)}
 
 
 @router.post("/{meetup_id}/awards/weather-hero/redeem")

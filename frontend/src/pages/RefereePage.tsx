@@ -589,6 +589,14 @@ export function RefereePage() {
       .catch(() => {});
   }, [sid]);
 
+  // Automatically trigger team selection when arriving from the MeetupDetails page
+  useEffect(() => {
+    const action = searchParams.get("action");
+    if (action === "start-match" && !isNaN(sid)) {
+      setSelectingTeams(true);
+    }
+  }, [searchParams, sid]);
+
   const stewardEvents = useRef({ applyEvent, refreshGoals, matchId: currentMatch?.id });
   useEffect(() => {
     stewardEvents.current = { applyEvent, refreshGoals, matchId: currentMatch?.id };
@@ -1145,7 +1153,7 @@ export function RefereePage() {
                 <span className="hidden tablet:inline">Test whistle</span>
               </button>
             )}
-            {isAdmin && (
+            {canControl && (
               <button
                 type="button"
                 onClick={() => setShowReshape(true)}
@@ -1296,7 +1304,7 @@ export function RefereePage() {
               setEditingMatch(null);
             }}
             onDelete={
-              isAdmin && editingMatch
+              editingMatch
                 ? () =>
                     setConfirmAction({
                       kind: "delete",
@@ -1581,11 +1589,10 @@ export function RefereePage() {
               </section>
             )}
 
-            {/* Substitutions — admin only: pre-start, or mid-match while the
+            {/* Substitutions — any present member: pre-start, or mid-match while the
                 timer is paused. Opens the fullscreen sheet. */}
             {(currentMatch.status === "pending" ||
-              (currentMatch.status === "active" && isPaused)) &&
-            isAdmin && (
+              (currentMatch.status === "active" && isPaused)) && (
               <button
                 type="button"
                 onClick={() => setShowSubstitutions(true)}
@@ -1839,8 +1846,8 @@ export function RefereePage() {
         </MobileSheet>
       )}
 
-      {/* Mid-meetup team reshape — admin only, from the header gear */}
-      {isAdmin && showReshape && meetupDetail && teamsData && (
+      {/* Mid-meetup team reshape — any present member with match control, from the header gear */}
+      {canControl && showReshape && meetupDetail && teamsData && (
         <TeamReshapeSheet
           key={sid}
           meetupId={sid}

@@ -863,9 +863,9 @@ async def delete_match(
     match_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _user: User = Depends(require_admin),
+    _user: User = Depends(require_admin_or_present_member),
 ):
-    """Delete a match (admin only)."""
+    """Delete a match (admin or any present member)."""
     match = await db.get(MeetupMatch, match_id)
     if not match or match.meetup_id != meetup_id:
         raise HTTPException(status_code=404, detail="Match not found")
@@ -1193,7 +1193,7 @@ async def record_historical_substitution(
     body: HistoricalLineupChange,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
     """Correct a kickoff lineup or insert a timed substitution in one completed match."""
     await db.execute(text("BEGIN IMMEDIATE"))
@@ -1347,6 +1347,13 @@ async def _penalty_base(db: AsyncSession, meetup_id: int, match_id: int):
 
 
 def _penalty_json(match: MeetupMatch, shots: list[MatchPenalty], users_by_id: dict[int, dict]) -> dict:
+    n_a = sum(1 for s in shots if s.team == "a")
+    n_b = len(shots) - n_a
+    first = match.penalty_first_team or "a"
+    if first == "a":
+        next_team = "a" if n_a == n_b else "b"
+    else:
+        next_team = "b" if n_a == n_b else "a"
     return {
         "available": (
             match.status == "completed"
@@ -1356,6 +1363,8 @@ def _penalty_json(match: MeetupMatch, shots: list[MatchPenalty], users_by_id: di
             and not match.penalty_skipped
         ),
         "winner": match.penalty_winner,
+        "first_team": match.penalty_first_team,
+        "next_team": next_team,
         "shots": [
             {
                 "id": s.id,
@@ -1369,8 +1378,8 @@ def _penalty_json(match: MeetupMatch, shots: list[MatchPenalty], users_by_id: di
             for s in shots
         ],
         "counts": {
-            "a": sum(1 for s in shots if s.team == "a"),
-            "b": sum(1 for s in shots if s.team == "b"),
+            "a": n_a,
+            "b": n_b,
         },
         "decided": _shootout_winner([(s.team, s.scored) for s in shots]) is not None,
     }
@@ -1400,6 +1409,40 @@ async def get_penalty_shootout(
     return _penalty_json(match, shots, users_by_id)
 
 
+class PenaltyFirstTeamBody(BaseModel):
+    team: str = Field(pattern=r"^[ab]$")
+
+
+@router.post("/{meetup_id}/matches/{match_id}/penalty/first-team")
+async def set_penalty_first_team(
+    meetup_id: int,
+    match_id: int,
+    body: PenaltyFirstTeamBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin_or_present_member),
+):
+    """Referee picks which team kicks first before the shootout starts."""
+    await db.execute(text("BEGIN IMMEDIATE"))
+    match, shots = await _penalty_base(db, meetup_id, match_id)
+    if match.penalty_winner is not None or match.penalty_skipped:
+        raise HTTPException(status_code=409, detail="The shootout is already finished.")
+    if shots:
+        raise HTTPException(status_code=409, detail="The shootout has already started.")
+    match.penalty_first_team = body.team
+    await db.commit()
+    log_action(
+        request,
+        "referee",
+        "referee.penalty_first_team_set",
+        f"Set {match.team_a_name if body.team == 'a' else match.team_b_name} "
+        f"to kick first in match #{match.match_number} shootout",
+        meetup_id=meetup_id,
+    )
+    users_by_id = await _load_users_for_meetup(db, meetup_id)
+    return _penalty_json(match, shots, users_by_id)
+
+
 @router.post("/{meetup_id}/matches/{match_id}/penalty/shots")
 async def add_penalty_shot(
     meetup_id: int,
@@ -1415,7 +1458,11 @@ async def add_penalty_shot(
         raise HTTPException(status_code=409, detail="The shootout is already finished.")
     n_a = sum(1 for s in shots if s.team == "a")
     n_b = len(shots) - n_a
-    next_team = "a" if n_a == n_b else "b"
+    first = match.penalty_first_team or "a"
+    if first == "a":
+        next_team = "a" if n_a == n_b else "b"
+    else:
+        next_team = "b" if n_a == n_b else "a"
     if body.team != next_team:
         raise HTTPException(status_code=400, detail=f"Team {next_team.upper()} shoots next.")
     roster = set(
@@ -1480,29 +1527,49 @@ async def undo_penalty_shot(
     return _penalty_json(match, shots, users_by_id)
 
 
+class PenaltyFinishBody(BaseModel):
+    #: Finish early with the current shootout score (no uncatchable lead needed).
+    early: bool = False
+
+
 @router.post("/{meetup_id}/matches/{match_id}/penalty/finish")
 async def finish_penalty_shootout(
     meetup_id: int,
     match_id: int,
     request: Request,
+    body: PenaltyFinishBody | None = None,
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin_or_present_member),
 ):
     """Lock in the shootout winner: they take the de-facto match win and
-    stay on the pitch for the next match."""
+    stay on the pitch for the next match. ``early`` finishes with the current
+    score even without an uncatchable lead (tie broken at random)."""
     await db.execute(text("BEGIN IMMEDIATE"))
     match, shots = await _penalty_base(db, meetup_id, match_id)
     if match.penalty_winner is not None or match.penalty_skipped:
         raise HTTPException(status_code=409, detail="The shootout is already finished.")
-    winner = _shootout_winner([(s.team, s.scored) for s in shots])
-    if winner is None:
-        raise HTTPException(status_code=400, detail="The shootout is not decided yet.")
+    scored_a = sum(1 for s in shots if s.team == "a" and s.scored)
+    scored_b = sum(1 for s in shots if s.team == "b" and s.scored)
+    if body and body.early:
+        # Early finish: most goals wins; a level shootout is a coin flip.
+        if scored_a > scored_b:
+            winner = "a"
+        elif scored_b > scored_a:
+            winner = "b"
+        else:
+            import random as _random
+            winner = _random.choice(["a", "b"])
+    else:
+        winner = _shootout_winner([(s.team, s.scored) for s in shots])
+        if winner is None:
+            raise HTTPException(status_code=400, detail="The shootout is not decided yet.")
     match.penalty_winner = winner
-    match.penalty_score_a = sum(shot.scored for shot in shots if shot.team == "a")
-    match.penalty_score_b = sum(shot.scored for shot in shots if shot.team == "b")
+    match.penalty_score_a = scored_a
+    match.penalty_score_b = scored_b
 
     # end_match auto-created the next match with the default tie winner
-    # (away team) on pitch — put the shootout winner there instead.
+    # (away team) on pitch — put the shootout winner there instead, or queue
+    # a fresh one when none exists (e.g. the referee skipped auto-queue).
     meetup = await db.get(Meetup, meetup_id)
     next_match = None
     if not meetup.two_pitch:
@@ -1515,12 +1582,13 @@ async def finish_penalty_shootout(
                 )
             )
         ).scalars().first()
+    winner_users = _loads_int_list(
+        match.team_a_users if winner == "a" else match.team_b_users
+    )
+    borrowed = await _sideline_additions(db, [match.id])
+    winner_users = [uid for uid in winner_users if uid not in borrowed.get(match.id, ())]
+    winner_name = match.team_a_name if winner == "a" else match.team_b_name
     if next_match is not None and next_match.auto_queued:
-        winner_users = _loads_int_list(
-            match.team_a_users if winner == "a" else match.team_b_users
-        )
-        borrowed = await _sideline_additions(db, [match.id])
-        winner_users = [uid for uid in winner_users if uid not in borrowed.get(match.id, ())]
         if winner_users != _loads_int_list(next_match.team_a_users):
             next_match.team_a_users, next_match.team_b_users = (
                 next_match.team_b_users,
@@ -1531,9 +1599,87 @@ async def finish_penalty_shootout(
                 next_match.team_a_name,
             )
             next_match.team_a_users = json.dumps(winner_users)
-            next_match.team_a_name = (
-                match.team_a_name if winner == "a" else match.team_b_name
+            next_match.team_a_name = winner_name
+    elif next_match is None and winner_users:
+        # No auto-queued match: build the next round ourselves (winner home,
+        # a waiting team away — any team that can face the winner).
+        result = await db.execute(
+            select(User)
+            .join(Attendance, Attendance.user_id == User.id)
+            .where(
+                Attendance.meetup_id == meetup_id,
+                Attendance.status == "confirmed",
             )
+        )
+        computed_scores = (await get_rating_settings(db)).computed_scores
+        players = [
+            {
+                "id": str(u.id),
+                "name": u.display_name,
+                "skill": draft_skill(selected_rating(u, computed_scores)),
+                "user_id": u.id,
+                "pac": u.pac,
+                "dri": u.dri,
+            }
+            for u in result.scalars().all()
+        ]
+        mode = getattr(meetup, "team_assignment_mode", None) or "balanced"
+        teams = resolve_meetup_teams_nested(
+            getattr(meetup, "manual_teams_json", None),
+            mode,
+            players,
+            max_teams=getattr(meetup, "max_teams", None),
+            team_size=meetup.team_size,
+        )
+        team_names = get_team_names(meetup)
+        all_matches = (
+            await db.execute(
+                select(MeetupMatch)
+                .where(MeetupMatch.meetup_id == meetup_id)
+                .order_by(MeetupMatch.match_number.asc())
+            )
+        ).scalars().all()
+        _, used_team_indices = await _rotation_teams(db, all_matches, teams, team_names)
+        bench_idx = (
+            len(teams) - 1
+            if getattr(meetup, "max_teams", None) and len(teams) > meetup.max_teams
+            else None
+        )
+        next_team = next_team_idx = None
+        for idx, team in enumerate(teams):
+            if (idx != bench_idx and team
+                    and not set(p["user_id"] for p in team).intersection(winner_users)):
+                if idx not in used_team_indices:
+                    next_team, next_team_idx = team, idx
+                    break
+        if next_team is None:
+            for idx, team in enumerate(teams):
+                if (idx != bench_idx and team
+                        and not set(p["user_id"] for p in team).intersection(winner_users)):
+                    next_team, next_team_idx = team, idx
+                    break
+        if next_team is not None and next_team_idx is not None:
+            next_name = (
+                team_names[next_team_idx]
+                if team_names and next_team_idx < len(team_names)
+                else _team_name(next_team_idx + 1)
+            )
+            max_number = max((m.match_number for m in all_matches), default=0)
+            next_match = MeetupMatch(
+                meetup_id=meetup_id,
+                match_number=max_number + 1,
+                auto_queued=True,
+                team_a_users=json.dumps(winner_users),
+                team_b_users=json.dumps([p["user_id"] for p in next_team]),
+                team_a_name=winner_name,
+                team_b_name=next_name,
+                score_a=0,
+                score_b=0,
+                status="pending",
+                timer_total_seconds=(meetup.match_duration_minutes or 10) * 60,
+            )
+            db.add(next_match)
+            await db.flush()
 
     await db.commit()
     await _broadcast_match_event(
@@ -1884,9 +2030,9 @@ async def reset_timer(
     match_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
-    """Reset timer and scores for a match (admin only, idempotent)."""
+    """Reset timer and scores for a match (admin or any present member, idempotent)."""
     match = await db.get(MeetupMatch, match_id)
     if not match or match.meetup_id != meetup_id:
         raise HTTPException(status_code=404, detail="Match not found")
@@ -2189,6 +2335,27 @@ async def end_match(
                 next_team = team
                 next_team_idx = idx
                 break
+        # Fallback after a manual deletion: when every team is already marked
+        # used by the surviving matches, keep the tournament flowing anyway —
+        # the winner faces any team it has not met yet in this round.
+        if next_team is None:
+            met_users = set(winner_users)
+            for m in played_matches:
+                try:
+                    side_a = set(_loads_int_list(m.team_a_users))
+                    side_b = set(_loads_int_list(m.team_b_users))
+                except (TypeError, ValueError):
+                    continue
+                if side_a & met_users:
+                    met_users |= side_b
+                elif side_b & met_users:
+                    met_users |= side_a
+            for idx, team in enumerate(teams):
+                if (idx != _bench_idx and team
+                        and not set(p["user_id"] for p in team).intersection(met_users)):
+                    next_team = team
+                    next_team_idx = idx
+                    break
 
         if winner_users and next_team is not None and next_team_idx is not None:
             used_team_indices.add(next_team_idx)
@@ -2197,9 +2364,12 @@ async def end_match(
                 if team_names and next_team_idx < len(team_names)
                 else _team_name(next_team_idx + 1)
             )
+            # Avoid a match_number collision left behind by a deletion: the
+            # next number follows the highest existing one, not the ended one.
+            _max_number = max((m.match_number for m in played_matches), default=0)
             next_match = MeetupMatch(
                 meetup_id=meetup_id,
-                match_number=match.match_number + 1,
+                match_number=_max_number + 1,
                 auto_queued=True,
                 team_a_users=json.dumps(winner_users),
                 team_b_users=json.dumps([p["user_id"] for p in next_team]),
@@ -3007,7 +3177,7 @@ async def save_historical_goal(
     body: HistoricalGoalAttribution,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_admin_or_present_member),
 ):
     """Attribute an existing goal or add a missed goal to a completed match."""
     await db.execute(text("BEGIN IMMEDIATE"))

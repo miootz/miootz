@@ -345,6 +345,7 @@ export interface PlayerHistoryRow {
   assists: number;
   cleansheets: number;
   perf_effect: number | null;
+  weather_hero: { granted: boolean; used: boolean; tombstoned: boolean };
 }
 
 export interface PlayerHistory {
@@ -410,6 +411,49 @@ export async function adminUpdateUser(
 
 export async function adminDeleteUser(userId: number): Promise<{ message: string }> {
   const r = await apiFetch(`/users/${userId}`, { method: 'DELETE' });
+  return jsonOrThrow(r);
+}
+
+export async function adminGrantWeatherHero(
+  meetupId: number,
+  userId: number
+): Promise<{ granted: boolean }> {
+  const r = await apiFetch(
+    `/meetups/${meetupId}/awards/weather-hero/user/${userId}`,
+    { method: 'POST' }
+  );
+  return jsonOrThrow(r);
+}
+
+export async function adminRemoveWeatherHero(
+  meetupId: number,
+  userId: number
+): Promise<{ removed: number }> {
+  const r = await apiFetch(
+    `/meetups/${meetupId}/awards/weather-hero/user/${userId}`,
+    { method: 'DELETE' }
+  );
+  return jsonOrThrow(r);
+}
+
+export async function adminGetAvailableWeatherHeroAwards(
+  userId: number
+): Promise<{ available: number }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/available`);
+  return jsonOrThrow(r);
+}
+
+export async function adminGrantGlobalWeatherHero(
+  userId: number
+): Promise<{ granted: boolean }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/global`, { method: 'POST' });
+  return jsonOrThrow(r);
+}
+
+export async function adminRemoveGlobalWeatherHero(
+  userId: number
+): Promise<{ removed: boolean }> {
+  const r = await apiFetch(`/users/${userId}/weather-hero/global`, { method: 'DELETE' });
   return jsonOrThrow(r);
 }
 
