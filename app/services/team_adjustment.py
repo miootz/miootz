@@ -14,19 +14,26 @@ from app.models.user import User
 from app.core.json_column import loads_int_list
 from app.core.timeutil import utcnow
 from app.services.manual_teams import (
+    build_teams_from_manual,
     ensure_team_names,
     format_teams_api_payload,
     get_team_names,
     parse_manual_teams_json,
     resolve_meetup_teams_nested,
 )
-from app.services.team_names import team_name as _team_name
+from app.services.team_names import generate_team_names, team_name as _team_name
 from app.services.meetup_revision import (
     bump_meetup_revision,
     notify_meetup_data_changed,
 )
 from app.services.meetup_signup import active_hold_times
-from app.services.team_assignment import DEFAULT_TEAM_SIZE, MIN_TEAMS, draft_skill, team_counts
+from app.services.team_assignment import (
+    DEFAULT_TEAM_SIZE,
+    MIN_TEAMS,
+    draft_skill,
+    rebalance_around_locked,
+    team_counts,
+)
 from app.services.rating_settings import get_rating_settings, selected_rating
 
 
@@ -280,9 +287,11 @@ async def contract_teams(
     meetup: Meetup,
     num_teams: int = 1,
 ) -> dict[str, Any]:
-    """Remove *num_teams* teams and return excess confirmed players to waitlist (LIFO).
+    """Remove *num_teams* teams; excess confirmed players stay confirmed on a bench team.
 
-    Returns a payload suitable for the API response.
+    Mirrors the reshape flow: N playing teams of balanced size plus ONE bench
+    team holding everyone else. Admins can manually return players to the
+    waitlist one by one if they want to shrink the confirmed roster.
     """
     if num_teams < 1:
         return {"error": "num_teams must be >= 1"}
@@ -302,66 +311,39 @@ async def contract_teams(
         }
 
     new_capacity = _compute_capacity(new_max_teams)
-    excess = len(confirmed) - new_capacity
-
-    # Return excess confirmed players to waitlist (LIFO — most recently joined confirmed first)
-    # We need to find the confirmed Attendance rows with the latest joined_at
-    result = await db.execute(
-        select(Attendance)
-        .where(
-            Attendance.meetup_id == meetup.id,
-            Attendance.status == "confirmed",
-        )
-        .order_by(Attendance.joined_at.desc())
-    )
-    confirmed_desc = result.scalars().all()
-
-    returned_ids: list[int] = []
-    to_return = min(excess, len(confirmed_desc))
-    for i in range(to_return):
-        att = confirmed_desc[i]
-        att.status = "waitlisted"
-        returned_ids.append(att.user_id)
-
-    # Update meetup
-    meetup.max_teams = new_max_teams
-    meetup.team_size = None
-    meetup.manual_teams_json = None  # force algorithmic re-assignment
-
-    # Ensure enough team names (may have fewer now, which is fine)
-    ensure_team_names(meetup, new_max_teams)
-
-    # Re-resolve teams with updated confirmed roster
-    result = await db.execute(
-        select(Attendance, User)
-        .join(User, Attendance.user_id == User.id)
-        .where(
-            Attendance.meetup_id == meetup.id,
-            Attendance.status == "confirmed",
-        )
-    )
-    computed_scores = (await get_rating_settings(db)).computed_scores
-    updated_confirmed = [
-        {
-            "id": str(u.id),
-            "name": u.display_name,
-            "skill": draft_skill(selected_rating(u, computed_scores)),
-            "user_id": u.id,
-            "avatar_url": u.avatar_url,
-            "primary_specialty": u.primary_specialty,
-            "secondary_specialty": u.secondary_specialty,
-            "calculated_skill": selected_rating(u, computed_scores),
-            "pac": u.pac,
-            "dri": u.dri,
-        }
-        for _, u in result.all()
-    ]
-
     mode = getattr(meetup, "team_assignment_mode", None) or "balanced"
-    teams_nested = resolve_meetup_teams_nested(
-        None, mode, updated_confirmed, max_teams=new_max_teams
+    ordered = sorted(confirmed, key=lambda p: float(p["skill"]), reverse=True)
+    if mode == "random":
+        import random as _random
+
+        _random.shuffle(ordered)
+    playing = min(len(ordered), new_capacity)
+    per_team, extra = divmod(playing, new_max_teams)
+    chunks: list[list[int]] = []
+    offset = 0
+    for i in range(new_max_teams):
+        count = per_team + (i < extra)
+        if count:
+            chunks.append([p["user_id"] for p in ordered[offset : offset + count]])
+        offset += count
+    leftover = [p["user_id"] for p in ordered[new_capacity:]]
+    if leftover:
+        chunks.append(leftover)
+    rebalanced = rebalance_around_locked(
+        confirmed, chunks, locked=set(), max_teams=new_max_teams,
+        randomize=(mode == "random"), optimize=mode == "auto-balanced",
+        shuffle_equal=mode != "auto-balanced",
     )
-    team_names = json.loads(meetup.team_names_json) if meetup.team_names_json else None
+    partition = [[p["user_id"] for p in team] for team in rebalanced] if confirmed else []
+
+    meetup.max_teams = new_max_teams
+    meetup.team_size = DEFAULT_TEAM_SIZE
+    meetup.manual_teams_json = json.dumps(partition) if partition else None
+
+    team_names = generate_team_names(max(new_max_teams, len(partition)))
+    meetup.team_names_json = json.dumps(team_names)
+
+    teams_nested = build_teams_from_manual(confirmed, partition) if partition else []
 
     rev = await bump_meetup_revision(db, meetup.id)
     await db.commit()
@@ -372,6 +354,6 @@ async def contract_teams(
         "operation": "contract",
         "max_teams": new_max_teams,
         "teams": format_teams_api_payload(teams_nested, team_names),
-        "returned_user_ids": returned_ids,
+        "bench_user_ids": leftover,
         "content_revision": rev or 0,
     }

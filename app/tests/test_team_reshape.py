@@ -238,7 +238,7 @@ async def test_reshape_rejects_capacity_and_non_admin():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("seconds_until_start", "confirmed"), [(900, 12), (901, 8)])
+@pytest.mark.parametrize(("seconds_until_start", "confirmed"), [(900, 12), (901, 12)])
 async def test_reshape_preserves_confirmed_at_kickoff_window_boundary(
     monkeypatch, seconds_until_start, confirmed
 ):
@@ -303,13 +303,14 @@ async def test_capacity_updates_waitlist_and_preserves_shape_after_join():
         await reshape(2, 4)
         detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
         statuses = {a["display_name"]: a["status"] for a in detail["attendees"]}
-        assert [statuses[f"P{i}"] for i in range(1, 13)] == ["confirmed"] * 8 + ["waitlisted"] * 4
+        # Leftover confirmed players stay confirmed and sit on the bench.
+        assert [statuses[f"P{i}"] for i in range(1, 13)] == ["confirmed"] * 12
         assert detail["max_players"] == 8 and detail["has_started"] is False
 
         await reshape(3, 3)
         detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
         statuses = {a["display_name"]: a["status"] for a in detail["attendees"]}
-        assert [statuses[f"P{i}"] for i in range(1, 13)] == ["confirmed"] * 9 + ["waitlisted"] * 3
+        assert [statuses[f"P{i}"] for i in range(1, 13)] == ["confirmed"] * 12
 
         await reshape(3, 4)
         detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
@@ -328,6 +329,43 @@ async def test_capacity_updates_waitlist_and_preserves_shape_after_join():
         assert original_ids < updated_ids and len(updated_ids) == 13
         again = (await ac.get(f"/meetups/{sid}/teams", headers=hdr("admint"))).json()["teams"]
         assert updated == again
+
+
+@pytest.mark.asyncio
+async def test_contract_places_excess_on_bench_not_waitlist():
+    async with await client() as ac:
+        sid = await make_meetup_with_pending_match(ac)
+        # Start with 4 teams of 3 (capacity 12, all 12 confirmed).
+        shaped = await ac.post(
+            f"/meetups/{sid}/teams/reshape",
+            json={"team_count": 4, "team_size": 3},
+            headers=hdr("admint"),
+        )
+        assert shaped.status_code == 200, shaped.text
+        detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
+        assert all(a["status"] == "confirmed" for a in detail["attendees"])
+
+        # Contract to 2 teams (capacity 10). Excess 2 confirmed players must
+        # stay confirmed and land on a bench team, not the waitlist.
+        contracted = await ac.post(
+            f"/meetups/{sid}/teams/adjust",
+            json={"operation": "contract", "num_teams": 2},
+            headers=hdr("admint"),
+        )
+        assert contracted.status_code == 200, contracted.text
+        result = contracted.json()
+        assert result["max_teams"] == 2
+        assert len(result["bench_user_ids"]) == 2
+
+        detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
+        statuses = {a["display_name"]: a["status"] for a in detail["attendees"]}
+        assert all(statuses[f"P{i}"] == "confirmed" for i in range(1, 13))
+
+        teams = (await ac.get(f"/meetups/{sid}/teams", headers=hdr("admint"))).json()["teams"]
+        flat = [int(p["id"]) for t in teams for p in t["players"]]
+        assert len(flat) == len(set(flat)) == 12
+        # 2 playing teams of 5 + 1 bench team of 2.
+        assert sorted(len(t["players"]) for t in teams) == [2, 5, 5]
 
 
 @pytest.mark.asyncio
