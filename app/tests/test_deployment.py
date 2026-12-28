@@ -312,7 +312,7 @@ def test_bootstrap_rejects_transition_with_passkey_host(tmp_path, is_dev, config
 
 @pytest.mark.parametrize(
     "failed_path",
-    ["", "/api/demo", "/squad/api/demo", "/matchday/api/demo", "/squad/api/health", "/matchday/api/health"],
+    ["", "build", "/api/demo", "/squad/api/demo", "/matchday/api/demo", "/squad/api/health", "/matchday/api/health"],
 )
 def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
     root = Path(__file__).resolve().parents[2]
@@ -346,6 +346,7 @@ def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
         export -f wget
         docker() {
           case " $* " in
+            *" build "*) [[ "$TEST_FAIL_PATH" != build ]] ;;
             *" down "*) printf '%s\\n' "$*" > "$TEST_DOWN_CALL" ;;
             *" up "*) printf '%s\\n' "$*" > "$TEST_UP_CALL" ;;
             *" exec -T frontend sh -c "*) bash -c "${@: -1}" ;;
@@ -364,8 +365,12 @@ def test_host_demo_checks_every_gateway_route(tmp_path, failed_path):
 
     assert (result.returncode == 0) is (not failed_path)
     assert (base / "current").readlink() == (release if not failed_path else Path("previous"))
+    if failed_path == "build":
+        assert not down_call.exists()
+        assert not up_call.exists()
+        return
     assert "down --remove-orphans" in down_call.read_text()
-    assert "up -d --build" in up_call.read_text()
+    assert "up -d --no-build" in up_call.read_text()
     if not failed_path:
         assert requests.read_text().splitlines() == [
             f"http://127.0.0.1{path}"
@@ -393,3 +398,19 @@ def test_host_deploy_refuses_an_existing_lock(tmp_path):
     assert result.returncode != 0
     assert "Another deployment" in result.stderr
     assert not (base / "current").exists()
+
+
+def test_release_versions_agree():
+    import tomllib
+
+    from app.api.main import app
+
+    root = Path(__file__).resolve().parents[2]
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+    frontend = root / "frontend"
+    lock = json.loads((frontend / "package-lock.json").read_text())
+    assert next(p["version"] for p in packages if p["name"] == "miootz") == version
+    assert app.version == version
+    assert json.loads((frontend / "package.json").read_text())["version"] == version
+    assert lock["version"] == lock["packages"][""]["version"] == version

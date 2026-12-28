@@ -38,9 +38,11 @@ fi
 # The runner streams this script over SSH. Keep Compose from reading its stdin.
 "${compose[@]}" config -q </dev/null
 if [[ "$target" == demo ]]; then
+  # Leave the current rooms running if a dependency or image build fails.
+  "${compose[@]}" build </dev/null
   # Demo state is disposable; a full restart clears stale Docker DNS after crash loops.
   "${compose[@]}" down --remove-orphans </dev/null || true
-  "${compose[@]}" up -d --build </dev/null
+  "${compose[@]}" up -d --no-build </dev/null
 else
   "${compose[@]}" up -d --build </dev/null
 fi

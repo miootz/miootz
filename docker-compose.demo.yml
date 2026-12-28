@@ -38,8 +38,6 @@ services:
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
       DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:${DEMO_HTTPS_PORT:-8444}/squad"
     command:
-      - "uv"
-      - "run"
       - "python"
       - "-m"
       - "app.demo"
@@ -59,8 +57,6 @@ services:
       DEMO_TRUSTED_HOSTS: "${APP_DOMAIN},127.0.0.1,localhost"
       DEMO_PUBLIC_APP_URL: "https://${APP_DOMAIN}:${DEMO_HTTPS_PORT:-8444}/matchday"
     command:
-      - "uv"
-      - "run"
       - "python"
       - "-m"
       - "app.demo"
