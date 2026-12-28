@@ -943,10 +943,10 @@ async def adjust_meetup_teams(
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_admin_or_present_member),
 ):
-    """Expand or contract teams, auto-promoting/returning waitlisted players.
+    """Expand or contract teams, auto-promoting waitlisted players / benching excess.
 
     - **expand**: adds *num_teams* teams and promotes waitlisted players (FIFO by joined_at).
-    - **contract**: removes *num_teams* teams and returns excess confirmed players to waitlist (LIFO).
+    - **contract**: removes *num_teams* teams; excess confirmed players stay confirmed on a bench team.
     """
     await db.execute(text("BEGIN IMMEDIATE"))
     result = await db.execute(select(Meetup).where(Meetup.id == meetup_id))
@@ -971,7 +971,7 @@ async def adjust_meetup_teams(
         raise HTTPException(status_code=400, detail=outcome["error"])
 
     promoted = outcome.get("promoted", [])
-    returned = outcome.get("returned", [])
+    benched = outcome.get("bench_user_ids", [])
     log_action(
         request,
         "teams",
@@ -979,7 +979,7 @@ async def adjust_meetup_teams(
         f"{'Expanded' if op == 'expand' else 'Contracted'} teams "
         f"by {body.num_teams} team(s)"
         + (f"; promoted: {', '.join(promoted)}" if promoted else "")
-        + (f"; back to waitlist: {', '.join(returned)}" if returned else ""),
+        + (f"; on bench: {', '.join(str(uid) for uid in benched)}" if benched else ""),
         meetup_id=meetup_id,
     )
     return outcome
@@ -1033,11 +1033,9 @@ async def reshape_meetup_teams(
     rows = result.all()
     confirmed = [(att, user) for att, user in rows if att.status == "confirmed"]
     waitlisted = [(att, user) for att, user in rows if att.status == "waitlisted"]
-    if not preserve_confirmed and len(confirmed) > signup_capacity:
-        for att, _ in confirmed[signup_capacity:]:
-            att.status = "waitlisted"
-        confirmed = confirmed[:signup_capacity]
-    else:
+    # Leftover confirmed players are placed on the bench, never demoted to the
+    # waitlist: the bench is a team like any other, not a signup queue.
+    if not preserve_confirmed:
         holds = await active_hold_times(db, meetup_id, utcnow())
         for att, user in waitlisted:
             earlier_holds = sum(at < att.joined_at for at in holds)
