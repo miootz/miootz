@@ -15,14 +15,14 @@ services:
     environment:
       <<: *demo-environment
       DEMO_PUBLIC_APP_URL: "https://${DEMO_SUBDOMAIN:-demo}.${APP_DOMAIN}/squad"
-    command: ["uv", "run", "python", "-m", "app.demo", "--api-only", "--api-port", "8000", "--room", "squad"]
+    command: ["python", "-m", "app.demo", "--api-only", "--api-port", "8000", "--room", "squad"]
 
   api-matchday:
     <<: *demo-api
     environment:
       <<: *demo-environment
       DEMO_PUBLIC_APP_URL: "https://${DEMO_SUBDOMAIN:-demo}.${APP_DOMAIN}/matchday"
-    command: ["uv", "run", "python", "-m", "app.demo", "--api-only", "--api-port", "8000", "--room", "matchday"]
+    command: ["python", "-m", "app.demo", "--api-only", "--api-port", "8000", "--room", "matchday"]
 
   frontend:
     build:
