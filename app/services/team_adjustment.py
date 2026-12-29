@@ -354,6 +354,6 @@ async def contract_teams(
         "operation": "contract",
         "max_teams": new_max_teams,
         "teams": format_teams_api_payload(teams_nested, team_names),
-        "bench_user_ids": leftover,
+        "bench_user_ids": [uid for team in partition[new_max_teams:] for uid in team],
         "content_revision": rev or 0,
     }
