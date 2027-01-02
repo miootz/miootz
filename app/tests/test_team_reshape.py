@@ -332,7 +332,13 @@ async def test_capacity_updates_waitlist_and_preserves_shape_after_join():
 
 
 @pytest.mark.asyncio
-async def test_contract_places_excess_on_bench_not_waitlist():
+@pytest.mark.parametrize(
+    ("num_teams", "expected_max_teams", "expected_sizes", "expected_bench_count"),
+    [(1, 3, [4, 4, 4], 0), (2, 2, [2, 5, 5], 2)],
+)
+async def test_contract_places_excess_on_bench_not_waitlist(
+    num_teams, expected_max_teams, expected_sizes, expected_bench_count
+):
     async with await client() as ac:
         sid = await make_meetup_with_pending_match(ac)
         # Start with 4 teams of 3 (capacity 12, all 12 confirmed).
@@ -345,17 +351,32 @@ async def test_contract_places_excess_on_bench_not_waitlist():
         detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
         assert all(a["status"] == "confirmed" for a in detail["attendees"])
 
-        # Contract to 2 teams (capacity 10). Excess 2 confirmed players must
-        # stay confirmed and land on a bench team, not the waitlist.
+        # Distinct ratings and deterministic drafting make the initial overflow
+        # differ from the final bench, independent of equal-rating shuffles.
+        async with AsyncSession(engine) as db:
+            await db.merge(RatingSettings(id=1, computed_scores=False))
+            meetup = await db.get(Meetup, sid)
+            meetup.team_assignment_mode = "auto-balanced"
+            players = (await db.scalars(
+                select(User).where(User.username.in_([f"{t}-uuid" for t in TOKENS]))
+                .order_by(User.id)
+            )).all()
+            assert len(players) == 12
+            for i, player in enumerate(players):
+                player.seed_skill = 5.0 - i * 0.25
+            await db.commit()
+
+        # Contract to 3 teams (no overflow) or 2 teams (2 on the bench).
+        # All players must stay confirmed, not return to the waitlist.
         contracted = await ac.post(
             f"/meetups/{sid}/teams/adjust",
-            json={"operation": "contract", "num_teams": 2},
+            json={"operation": "contract", "num_teams": num_teams},
             headers=hdr("admint"),
         )
         assert contracted.status_code == 200, contracted.text
         result = contracted.json()
-        assert result["max_teams"] == 2
-        assert len(result["bench_user_ids"]) == 2
+        assert result["max_teams"] == expected_max_teams
+        assert len(result["bench_user_ids"]) == expected_bench_count
 
         detail = (await ac.get(f"/meetups/{sid}", headers=hdr("admint"))).json()
         statuses = {a["display_name"]: a["status"] for a in detail["attendees"]}
@@ -364,8 +385,11 @@ async def test_contract_places_excess_on_bench_not_waitlist():
         teams = (await ac.get(f"/meetups/{sid}/teams", headers=hdr("admint"))).json()["teams"]
         flat = [int(p["id"]) for t in teams for p in t["players"]]
         assert len(flat) == len(set(flat)) == 12
-        # 2 playing teams of 5 + 1 bench team of 2.
-        assert sorted(len(t["players"]) for t in teams) == [2, 5, 5]
+        assert sorted(len(t["players"]) for t in teams) == expected_sizes
+        saved_bench_ids = {
+            int(p["id"]) for team in teams[expected_max_teams:] for p in team["players"]
+        }
+        assert set(result["bench_user_ids"]) == saved_bench_ids
 
 
 @pytest.mark.asyncio
